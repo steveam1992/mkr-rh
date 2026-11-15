@@ -18,6 +18,7 @@
     "electron-vite": "^5.0.0"
   },
   "dependencies": {
+    "nodemailer": "^7.0.13",
     "vue": "^3.5.35",
     "vue-router": "^5.1.0",
     "vuex": "^4.1.0",

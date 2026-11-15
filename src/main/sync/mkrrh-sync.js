@@ -367,13 +367,13 @@ export function crearSync({ db, traer = globalThis.fetch, alAvanzar = null, alMa
     const valorDe = (columna) => {
       if (Object.hasOwn(refs, columna)) return refs[columna]
       const entrante = fila[columna]
-      const vacio = entrante === null || entrante === ''
+      const vacio = entrante == null || entrante === ''
       // Salario, CURP, banco...: un equipo cuyo rol no los ve recibe nulos; se queda con lo suyo.
       const oculto = !veSensibles() && entidad.sensibles?.includes(columna)
       if (vacio && (entidad.conservarSiVacio?.includes(columna) || oculto)) {
         return existente?.[columna] ?? entidad.siVacio?.[columna]?.() ?? ''
       }
-      if ((entrante === null || entrante === '') && entidad.siVacio?.[columna]) {
+      if ((entrante == null || entrante === '') && entidad.siVacio?.[columna]) {
         return entidad.siVacio[columna]()
       }
       return aSqlite(entrante)

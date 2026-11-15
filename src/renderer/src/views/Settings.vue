@@ -74,6 +74,29 @@
           </div>
         </section>
 
+        <section class="card">
+          <div class="card__titulo">Ubicación de la oficina (marcaje web)</div>
+          <div class="campos">
+            <div class="campo">
+              <label>Latitud</label>
+              <input type="number" step="any" min="-90" max="90" v-model="form.oficina_lat" placeholder="19.432608" />
+            </div>
+            <div class="campo">
+              <label>Longitud</label>
+              <input type="number" step="any" min="-180" max="180" v-model="form.oficina_lng" placeholder="-99.133209" />
+            </div>
+            <div class="campo">
+              <label>Radio permitido (m)</label>
+              <input type="number" min="10" step="10" v-model.number="form.oficina_radio_m" />
+            </div>
+          </div>
+          <p class="muted">
+            Si capturas las coordenadas, los empleados solo podrán marcar entrada y salida por web
+            estando dentro de ese radio. Déjalas vacías para permitir el marcaje desde cualquier lugar.
+            Tip: en Google Maps, clic derecho sobre la oficina y copia las coordenadas.
+          </p>
+        </section>
+
         <div class="guardar">
           <button class="btn-primary" @click="guardar">Guardar cambios</button>
         </div>
@@ -238,6 +261,57 @@
               </tr>
             </tbody>
           </table>
+        </section>
+      </div>
+
+      <!-- Correo (SMTP) para enviar los recibos de nómina -->
+      <div v-else-if="tab === 'correo'" class="columna">
+        <section class="card">
+          <div class="card__titulo">Servidor de correo (SMTP)</div>
+          <p class="muted">
+            Con esto la aplicación envía el recibo de nómina en PDF al correo de cada empleado que lo tenga
+            registrado. Esta configuración se queda solo en este equipo (no se sincroniza) y la contraseña se
+            guarda cifrada. Con Gmail u Outlook usa una contraseña de aplicación.
+          </p>
+          <div class="campos">
+            <div class="campo"><label>Servidor SMTP</label><input type="text" v-model="correo.host" placeholder="smtp.gmail.com" /></div>
+            <div class="campo"><label>Puerto</label><input type="number" min="1" max="65535" v-model.number="correo.puerto" /></div>
+            <div class="campo">
+              <label>Seguridad</label>
+              <select v-model="correo.seguro">
+                <option :value="false">STARTTLS (puerto 587)</option>
+                <option :value="true">SSL/TLS (puerto 465)</option>
+              </select>
+            </div>
+            <div class="campo"><label>Usuario</label><input type="text" v-model="correo.usuario" autocomplete="off" /></div>
+            <div class="campo">
+              <label>Contraseña</label>
+              <input
+                type="password"
+                v-model="correo.password"
+                autocomplete="new-password"
+                :placeholder="correo.tiene_password ? 'Guardada (déjala vacía para conservarla)' : ''"
+              />
+            </div>
+            <div class="campo"><label>Nombre del remitente</label><input type="text" v-model="correo.remitente_nombre" :placeholder="form.nombre_empresa" /></div>
+            <div class="campo"><label>Correo del remitente</label><input type="email" v-model="correo.remitente_correo" placeholder="nomina@miempresa.com" /></div>
+          </div>
+          <div class="campo">
+            <label>Asunto</label>
+            <input type="text" v-model="correo.asunto" />
+          </div>
+          <div class="campo">
+            <label>Mensaje</label>
+            <textarea rows="6" v-model="correo.mensaje"></textarea>
+            <p class="muted">Puedes usar {nombre}, {periodo}, {inicio}, {fin} y {empresa}.</p>
+          </div>
+          <div class="acciones">
+            <button class="btn-primary btn-sm" @click="guardarCorreo">Guardar</button>
+            <button class="btn-secondary btn-sm" :disabled="!correo.configurado || probandoCorreo" @click="probarCorreo">
+              {{ probandoCorreo ? 'Enviando…' : 'Enviar correo de prueba' }}
+            </button>
+          </div>
+          <p class="muted">La prueba se manda al correo del remitente (o al usuario SMTP). Guarda antes de probar.</p>
         </section>
       </div>
 
@@ -468,6 +542,7 @@ export default {
         { clave: 'impuestos', label: 'Impuestos y UMA' },
         { clave: 'festivos', label: 'Días festivos' },
         { clave: 'usuarios', label: 'Usuarios' },
+        { clave: 'correo', label: 'Correo de recibos' },
         { clave: 'sync', label: 'Sincronización' },
         { clave: 'datos', label: 'Respaldo' }
       ],
@@ -482,6 +557,8 @@ export default {
       password: { actual: '', nueva: '', confirmacion: '' },
       errorPassword: '',
       ETIQUETA_VIVO: { conectado: 'Conectado', conectando: 'Conectando…', desconectado: 'Sin conexión en vivo', sondeo: 'Actualización cada 15 s' },
+      correo: { host: '', puerto: 587, seguro: false, usuario: '', password: '', tiene_password: false, remitente_nombre: '', remitente_correo: '', asunto: '', mensaje: '', configurado: false },
+      probandoCorreo: false,
       sync: {
         estado: null,
         form: { url: '', empresa: '', usuario: '', password: '', equipoPrincipal: false },
@@ -506,6 +583,7 @@ export default {
     this.tarifa = tarifa
     this.festivos = festivos
     this.usuarios = usuarios
+    await this.cargarCorreo()
     await this.cargarSync()
     // El estado y los pendientes cambian solos (socket, ciclo de 5 min): se refrescan en pantalla.
     this.soltarSync = [
@@ -517,6 +595,29 @@ export default {
     this.soltarSync?.forEach((f) => f())
   },
   methods: {
+    async cargarCorreo() {
+      this.correo = { ...(await window.api.correo.obtener()), password: '' }
+    },
+    async guardarCorreo() {
+      const res = await window.api.correo.guardar({ ...this.correo })
+      if (!res.ok) {
+        this.$store.dispatch('notificar', { mensaje: res.mensaje, tipo: 'error' })
+        return
+      }
+      this.correo = { ...res.config, password: '' }
+      this.$store.dispatch('notificar', { mensaje: 'Configuración de correo guardada' })
+    },
+    async probarCorreo() {
+      this.probandoCorreo = true
+      try {
+        const res = await window.api.correo.probar({})
+        this.$store.dispatch('notificar', res.ok
+          ? { mensaje: `Correo de prueba enviado a ${res.destino}` }
+          : { mensaje: res.mensaje, tipo: 'error' })
+      } finally {
+        this.probandoCorreo = false
+      }
+    },
     async cargarSync() {
       const [estado, avisos] = await Promise.all([window.api.sync.estado(), window.api.sync.avisos()])
       this.sync.estado = estado
@@ -574,7 +675,7 @@ export default {
     async guardar() {
       const res = await this.$store.dispatch('guardarEmpresa', this.form)
       if (!res.ok) {
-        this.$store.dispatch('notificar', { mensaje: 'No se pudo guardar', tipo: 'error' })
+        this.$store.dispatch('notificar', { mensaje: res.mensaje || 'No se pudo guardar', tipo: 'error' })
         return
       }
       this.form = { ...res.config }

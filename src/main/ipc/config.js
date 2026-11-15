@@ -30,12 +30,24 @@ export function register(ipcMain, getDb) {
 
   ipcMain.handle('config:guardar', (event, data) => {
     const db = getDb()
+
+    // Geocerca: las dos coordenadas o ninguna. Vacio = sin restriccion de ubicacion.
+    const coord = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v))
+    const lat = coord(data.oficina_lat)
+    const lng = coord(data.oficina_lng)
+    if ((lat === null) !== (lng === null)) {
+      return { ok: false, mensaje: 'Captura latitud y longitud de la oficina, o deja ambas vacías' }
+    }
+    if (lat !== null && (lat < -90 || lat > 90 || lng < -180 || lng > 180)) {
+      return { ok: false, mensaje: 'Coordenadas fuera de rango (latitud -90 a 90, longitud -180 a 180)' }
+    }
+
     db.prepare(
       `UPDATE configuracion
        SET nombre_empresa = ?, razon_social = ?, logo = ?, rfc = ?, registro_patronal = ?,
            direccion = ?, telefono = ?, correo = ?, dias_aguinaldo = ?, prima_vacacional = ?,
            periodo_nomina = ?, tolerancia_retardo = ?, uma_diaria = ?, subsidio_mensual = ?,
-           subsidio_tope = ?
+           subsidio_tope = ?, oficina_lat = ?, oficina_lng = ?, oficina_radio_m = ?
        WHERE id = 1`
     ).run(
       limpiar(data.nombre_empresa) || 'Mi Empresa',
@@ -52,7 +64,10 @@ export function register(ipcMain, getDb) {
       num(data.tolerancia_retardo, 10),
       num(data.uma_diaria, 113.14),
       num(data.subsidio_mensual, 0),
-      num(data.subsidio_tope, 0)
+      num(data.subsidio_tope, 0),
+      lat,
+      lng,
+      Math.max(10, Math.round(num(data.oficina_radio_m, 100)))
     )
     return { ok: true, config: db.prepare('SELECT * FROM configuracion WHERE id = 1').get() }
   })

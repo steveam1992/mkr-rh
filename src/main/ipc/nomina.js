@@ -390,7 +390,9 @@ export function register(ipcMain, getDb) {
   ipcMain.handle('nomina:recibos', (event, periodo_id) => {
     return getDb().prepare(
       `SELECT r.*, (e.nombre || ' ' || e.apellido_paterno || ' ' || COALESCE(e.apellido_materno, '')) AS empleado,
-              e.numero_empleado, e.rfc, e.curp, e.nss, e.salario_diario_integrado,
+              e.numero_empleado, e.rfc, e.curp, e.nss, e.salario_diario_integrado, e.correo,
+              (SELECT n.estatus FROM nomina_envios n WHERE n.recibo_id = r.id ORDER BY n.id DESC LIMIT 1) AS envio_estatus,
+              (SELECT n.enviado_en FROM nomina_envios n WHERE n.recibo_id = r.id ORDER BY n.id DESC LIMIT 1) AS envio_fecha,
               d.nombre AS departamento, p.nombre AS puesto
        FROM nomina_recibos r
        JOIN empleados e ON e.id = r.empleado_id
@@ -509,26 +511,9 @@ export function register(ipcMain, getDb) {
 
   ipcMain.handle('nomina:imprimirRecibo', async (event, id) => {
     const db = getDb()
-    const recibo = db.prepare(
-      `SELECT r.*, (e.nombre || ' ' || e.apellido_paterno || ' ' || COALESCE(e.apellido_materno, '')) AS empleado,
-              e.numero_empleado, e.rfc, e.curp, e.nss, e.fecha_ingreso, e.salario_diario_integrado,
-              d.nombre AS departamento, p.nombre AS puesto
-       FROM nomina_recibos r
-       JOIN empleados e ON e.id = r.empleado_id
-       LEFT JOIN departamentos d ON d.id = e.departamento_id
-       LEFT JOIN puestos p ON p.id = e.puesto_id
-       WHERE r.id = ?`
-    ).get(id)
-    if (!recibo) return { ok: false, mensaje: 'Recibo no encontrado' }
-
-    const periodo = db.prepare('SELECT * FROM nomina_periodos WHERE id = ?').get(recibo.periodo_id)
-    const cfg = db.prepare('SELECT * FROM configuracion WHERE id = 1').get()
-    const conceptos = db.prepare(
-      `SELECT a.importe, c.clave, c.tipo, c.descripcion, c.numero_credito
-       FROM concepto_aplicaciones a
-       JOIN conceptos_empleado c ON c.id = a.concepto_id
-       WHERE a.recibo_id = ? ORDER BY c.tipo, c.clave`
-    ).all(recibo.id)
+    const datos = cargarRecibo(db, id)
+    if (!datos) return { ok: false, mensaje: 'Recibo no encontrado' }
+    const { recibo, periodo } = datos
 
     const { canceled, filePath } = await dialog.showSaveDialog({
       title: 'Guardar recibo de nómina',
@@ -537,23 +522,100 @@ export function register(ipcMain, getDb) {
     })
     if (canceled || !filePath) return { ok: false, canceled: true }
 
-    const ventana = new BrowserWindow({ show: false, webPreferences: { offscreen: true } })
     try {
-      const html = plantillaRecibo({ recibo, periodo, cfg, conceptos })
-      await ventana.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
-      const pdf = await ventana.webContents.printToPDF({ pageSize: 'Letter', printBackground: true })
-      fs.writeFileSync(filePath, pdf)
+      fs.writeFileSync(filePath, await pdfDeRecibo(datos))
       return { ok: true, ruta: filePath }
     } catch (e) {
       return { ok: false, mensaje: `No se pudo generar el PDF: ${e.message}` }
-    } finally {
-      ventana.destroy()
     }
   })
 }
 
+/** Recibo con los datos del empleado, su periodo, la configuracion y el detalle de conceptos. */
+export function cargarRecibo(db, id) {
+  const recibo = db.prepare(
+    `SELECT r.*, (e.nombre || ' ' || e.apellido_paterno || ' ' || COALESCE(e.apellido_materno, '')) AS empleado,
+            e.numero_empleado, e.rfc, e.curp, e.nss, e.fecha_ingreso, e.salario_diario_integrado, e.correo,
+            d.nombre AS departamento, p.nombre AS puesto
+     FROM nomina_recibos r
+     JOIN empleados e ON e.id = r.empleado_id
+     LEFT JOIN departamentos d ON d.id = e.departamento_id
+     LEFT JOIN puestos p ON p.id = e.puesto_id
+     WHERE r.id = ?`
+  ).get(id)
+  if (!recibo) return null
+
+  const periodo = db.prepare('SELECT * FROM nomina_periodos WHERE id = ?').get(recibo.periodo_id)
+  const cfg = db.prepare('SELECT * FROM configuracion WHERE id = 1').get()
+  const conceptos = db.prepare(
+    `SELECT a.importe, c.clave, c.tipo, c.descripcion, c.numero_credito
+     FROM concepto_aplicaciones a
+     JOIN conceptos_empleado c ON c.id = a.concepto_id
+     WHERE a.recibo_id = ? ORDER BY c.tipo, c.clave`
+  ).all(recibo.id)
+  return { recibo, periodo, cfg, conceptos }
+}
+
+/** PDF (Buffer) del recibo. */
+export async function pdfDeRecibo({ recibo, periodo, cfg, conceptos }) {
+  const ventana = new BrowserWindow({ show: false, webPreferences: { offscreen: true } })
+  try {
+    const html = plantillaRecibo({ recibo, periodo, cfg, conceptos })
+    await ventana.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+    return await ventana.webContents.printToPDF({ pageSize: 'Letter', printBackground: true })
+  } finally {
+    ventana.destroy()
+  }
+}
+
 function dinero(n) {
   return Number(n || 0).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' })
+}
+
+const esc = (t) =>
+  String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+// --- Importe con letra: "Mil seis pesos 86/100 M.N." ---
+const U = ['', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce', 'trece',
+  'catorce', 'quince', 'dieciséis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte', 'veintiuno', 'veintidós',
+  'veintitrés', 'veinticuatro', 'veinticinco', 'veintiséis', 'veintisiete', 'veintiocho', 'veintinueve']
+const D = ['', '', '', 'treinta', 'cuarenta', 'cincuenta', 'sesenta', 'setenta', 'ochenta', 'noventa']
+const C = ['', 'ciento', 'doscientos', 'trescientos', 'cuatrocientos', 'quinientos', 'seiscientos', 'setecientos',
+  'ochocientos', 'novecientos']
+const apocope = (s) => s.replace(/veintiuno$/, 'veintiún').replace(/uno$/, 'un')
+
+function menosDeMil(n) {
+  if (n === 100) return 'cien'
+  const c = Math.floor(n / 100)
+  const r = n % 100
+  const partes = []
+  if (c) partes.push(C[c])
+  if (r) {
+    if (r < 30) partes.push(U[r])
+    else partes.push(D[Math.floor(r / 10)] + (r % 10 ? ` y ${U[r % 10]}` : ''))
+  }
+  return partes.join(' ')
+}
+
+function enteroALetras(n) {
+  if (n === 0) return 'cero'
+  const millones = Math.floor(n / 1e6)
+  const miles = Math.floor((n % 1e6) / 1000)
+  const resto = n % 1000
+  const partes = []
+  if (millones) partes.push(millones === 1 ? 'un millón' : `${apocope(enteroALetras(millones))} millones`)
+  if (miles) partes.push(miles === 1 ? 'mil' : `${apocope(menosDeMil(miles))} mil`)
+  if (resto) partes.push(menosDeMil(resto))
+  return partes.join(' ')
+}
+
+export function importeConLetra(monto) {
+  const total = Math.round(Math.abs(Number(monto) || 0) * 100)
+  const pesos = Math.floor(total / 100)
+  const centavos = String(total % 100).padStart(2, '0')
+  const unidad = pesos === 1 ? 'peso' : pesos > 0 && pesos % 1e6 === 0 ? 'de pesos' : 'pesos'
+  const texto = `${apocope(enteroALetras(pesos))} ${unidad} ${centavos}/100 M.N.`
+  return texto.charAt(0).toUpperCase() + texto.slice(1)
 }
 
 function plantillaRecibo({ recibo, periodo, cfg, conceptos = [] }) {
@@ -592,75 +654,148 @@ function plantillaRecibo({ recibo, periodo, cfg, conceptos = [] }) {
     ...detalle('otras_deducciones', 'Otras deducciones')
   ].filter(([, v]) => num(v) > 0)
 
-  const filas = (lista) => lista.map(([k, v]) => `<tr><td>${k}</td><td class="r">${dinero(v)}</td></tr>`).join('')
+  const filas = (lista) =>
+    lista.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="r">${dinero(v)}</td></tr>`).join('')
+  const dato = (etiqueta, valor) =>
+    `<div class="dato"><b>${etiqueta}:</b><span>${esc(valor === null || valor === undefined || valor === '' ? '—' : valor)}</span></div>`
+
+  const incapacidad = num(recibo.dias_incapacidad) > 0
+  const retencionIsr = round2(num(recibo.isr) - num(recibo.subsidio))
 
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-    body { font-family: 'Segoe UI', system-ui, sans-serif; color: #2D3436; padding: 32px; font-size: 12px; }
-    h1 { font-size: 18px; margin: 0 0 2px; }
-    .sub { color: #636E72; font-size: 11px; }
-    .head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #6C5CE7; padding-bottom: 12px; margin-bottom: 18px; }
-    .logo { height: 54px; object-fit: contain; }
-    .datos { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 24px; margin-bottom: 18px; }
-    .datos div { border-bottom: 1px solid #eee; padding: 4px 0; }
-    .datos span { color: #636E72; }
-    .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
-    table { width: 100%; border-collapse: collapse; }
-    th { text-align: left; font-size: 10px; text-transform: uppercase; color: #6C5CE7; border-bottom: 1.5px solid #6C5CE7; padding: 6px 0; }
-    td { padding: 5px 0; border-bottom: 1px solid #eee; }
-    td.r, th.r { text-align: right; }
-    .total { font-weight: 700; border-top: 1.5px solid #2D3436; }
-    .neto { margin-top: 24px; background: #F5F3FF; border-radius: 10px; padding: 14px 18px; display: flex; justify-content: space-between; font-size: 15px; font-weight: 700; }
-    .firma { margin-top: 64px; text-align: center; font-size: 11px; color: #636E72; }
-    .firma div { border-top: 1px solid #2D3436; width: 240px; margin: 0 auto 6px; }
+    :root { --acento: #107C6C; --tinta: #2D3436; --suave: #636E72; --linea: #E4E4E7; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; color: var(--tinta); padding: 34px 40px; font-size: 11px; margin: 0; }
+    .pill { background: var(--acento); color: #fff; border-radius: 999px; text-align: center; font-weight: 700;
+            text-transform: uppercase; letter-spacing: .3px; padding: 6px 14px; font-size: 11px; }
+
+    .cabecera { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
+    .logo { height: 52px; max-width: 150px; object-fit: contain; }
+    .cabecera .pill { flex: 1; font-size: 13px; padding: 9px 16px; }
+    .emisor { display: flex; justify-content: space-between; gap: 24px; margin: 0 0 14px 0; line-height: 1.7; }
+    .emisor b { margin-right: 4px; }
+    .emisor .der { text-align: right; }
+
+    .seccion { display: flex; align-items: center; gap: 12px; margin: 8px 0 10px; color: var(--acento);
+               font-weight: 700; text-transform: uppercase; font-size: 11px; }
+    .seccion::before, .seccion::after { content: ''; flex: 1; border-top: 1.5px solid var(--acento); }
+
+    .generales { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 0 22px; margin-bottom: 14px; }
+    .dato { display: flex; gap: 6px; padding: 3px 0; line-height: 1.35; }
+    .dato b { flex: 0 0 auto; min-width: 82px; }
+    .dato span { color: #4A5357; word-break: break-word; }
+
+    .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-items: start; }
+    table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+    th { text-align: left; font-size: 10px; padding: 6px 4px; border-bottom: 1px solid var(--linea); }
+    td { padding: 6px 4px; border-bottom: 1px solid #F1F1F3; }
+    td.r, th.r { text-align: right; white-space: nowrap; }
+
+    .totales { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin-top: 10px; }
+    .resumen { display: grid; grid-template-columns: 1fr auto; gap: 4px 18px; align-content: start; }
+    .resumen .k { text-align: right; color: var(--suave); }
+    .resumen .v { text-align: right; font-weight: 600; min-width: 82px; }
+    .neto { display: flex; justify-content: space-between; margin-top: 10px; font-size: 13px; padding: 8px 18px; }
+
+    .letra { text-align: center; margin: 16px 0 6px; font-size: 11px; }
+    .leyenda { text-align: center; color: var(--suave); font-size: 10px; line-height: 1.5; margin: 0 30px; }
+    .firma { margin-top: 70px; text-align: center; font-size: 10px; color: var(--suave); }
+    .firma div { border-top: 1px solid var(--tinta); width: 250px; margin: 0 auto 6px; }
+    .pie { margin-top: 26px; text-align: center; color: var(--suave); font-size: 9px; }
   </style></head><body>
-    <div class="head">
-      <div>
-        <h1>${cfg.nombre_empresa || ''}</h1>
-        <div class="sub">${cfg.razon_social || ''}${cfg.rfc ? ` · RFC ${cfg.rfc}` : ''}</div>
-        <div class="sub">${cfg.registro_patronal ? `Registro patronal ${cfg.registro_patronal}` : ''}</div>
-      </div>
+    <div class="cabecera">
       ${cfg.logo ? `<img class="logo" src="${cfg.logo}" />` : ''}
+      <div class="pill">${esc(cfg.razon_social || cfg.nombre_empresa)}</div>
     </div>
 
-    <h1 style="font-size:14px">Recibo de nómina</h1>
-    <div class="sub" style="margin-bottom:14px">${periodo.nombre} · del ${periodo.fecha_inicio} al ${periodo.fecha_fin}</div>
+    <div class="emisor">
+      <div>
+        ${cfg.rfc ? `<div><b>RFC:</b>${esc(cfg.rfc)}</div>` : ''}
+        ${cfg.registro_patronal ? `<div><b>REG. PAT:</b>${esc(cfg.registro_patronal)}</div>` : ''}
+        ${cfg.nombre_empresa && cfg.razon_social && cfg.nombre_empresa !== cfg.razon_social ? `<div><b>EMPRESA:</b>${esc(cfg.nombre_empresa)}</div>` : ''}
+      </div>
+      <div class="der">
+        ${cfg.direccion ? `<div><b>DIRECCIÓN:</b>${esc(cfg.direccion)}</div>` : ''}
+        <div><b>FECHA EXP.:</b>${esc(hoy())}</div>
+      </div>
+    </div>
 
-    <div class="datos">
-      <div><span>Empleado:</span> <strong>${recibo.empleado}</strong></div>
-      <div><span>No. empleado:</span> ${recibo.numero_empleado || '—'}</div>
-      <div><span>Puesto:</span> ${recibo.puesto || '—'}</div>
-      <div><span>Departamento:</span> ${recibo.departamento || '—'}</div>
-      <div><span>RFC:</span> ${recibo.rfc || '—'}</div>
-      <div><span>CURP:</span> ${recibo.curp || '—'}</div>
-      <div><span>NSS:</span> ${recibo.nss || '—'}</div>
-      <div><span>Fecha de ingreso:</span> ${recibo.fecha_ingreso}</div>
-      <div><span>Salario diario:</span> ${dinero(recibo.salario_diario)}</div>
-      <div><span>Salario diario integrado:</span> ${dinero(recibo.salario_diario_integrado)}</div>
-      <div><span>Días pagados:</span> ${recibo.dias_trabajados}</div>
-      <div><span>Faltas / incapacidad:</span> ${recibo.dias_falta} / ${recibo.dias_incapacidad}</div>
+    <div class="seccion">Datos generales</div>
+    <div class="generales">
+      <div>
+        ${dato('No. de empleado', recibo.numero_empleado)}
+        ${dato('Nombre', recibo.empleado)}
+        ${dato('RFC', recibo.rfc)}
+        ${dato('CURP', recibo.curp)}
+        ${dato('No. IMSS', recibo.nss)}
+        ${dato('Fecha ingreso', recibo.fecha_ingreso)}
+        ${dato('Puesto', recibo.puesto)}
+      </div>
+      <div>
+        ${dato('Departamento', recibo.departamento)}
+        ${dato('SDI', dinero(recibo.salario_diario_integrado))}
+        ${dato('Periodo', periodo.nombre)}
+        ${dato('Del', periodo.fecha_inicio)}
+        ${dato('Al', periodo.fecha_fin)}
+      </div>
+      <div>
+        ${dato('Salario diario', dinero(recibo.salario_diario))}
+        ${dato('Fecha de pago', periodo.fecha_pago || periodo.fecha_fin)}
+        ${dato('Periodicidad', periodo.tipo)}
+        ${dato('Días pagados', recibo.dias_trabajados)}
+        ${dato('Faltas', recibo.dias_falta)}
+        ${num(recibo.dias_vacaciones) > 0 ? dato('Vacaciones', recibo.dias_vacaciones) : ''}
+      </div>
     </div>
 
     <div class="cols">
-      <table>
-        <thead><tr><th>Percepciones</th><th class="r">Importe</th></tr></thead>
-        <tbody>${filas(percepciones)}
-          <tr class="total"><td>Total percepciones</td><td class="r">${dinero(recibo.total_percepciones)}</td></tr>
-        </tbody>
-      </table>
-      <table>
-        <thead><tr><th>Deducciones</th><th class="r">Importe</th></tr></thead>
-        <tbody>${filas(deducciones)}
-          <tr class="total"><td>Total deducciones</td><td class="r">${dinero(recibo.total_deducciones)}</td></tr>
-        </tbody>
-      </table>
+      <div>
+        <div class="pill">Percepciones</div>
+        <table>
+          <thead><tr><th>Concepto</th><th class="r">Importe</th></tr></thead>
+          <tbody>${filas(percepciones)}</tbody>
+        </table>
+      </div>
+      <div>
+        <div class="pill">Deducciones</div>
+        <table>
+          <thead><tr><th>Concepto</th><th class="r">Importe</th></tr></thead>
+          <tbody>${filas(deducciones)}</tbody>
+        </table>
+        ${incapacidad ? `
+        <div class="pill" style="margin-top:18px">Incapacidades</div>
+        <table>
+          <thead><tr><th>Días</th><th>Concepto</th></tr></thead>
+          <tbody><tr><td>${esc(recibo.dias_incapacidad)}</td><td>Incapacidad en el periodo</td></tr></tbody>
+        </table>` : ''}
+      </div>
     </div>
 
-    <div class="neto"><span>Neto a pagar</span><span>${dinero(recibo.neto)}</span></div>
+    <div class="totales">
+      <div class="resumen">
+        <span class="k">Total de percepciones</span><span class="v">${dinero(recibo.total_percepciones)}</span>
+        <span class="k">Moneda</span><span class="v">MXN</span>
+      </div>
+      <div>
+        <div class="resumen">
+          <span class="k">Total de deducciones</span><span class="v">${dinero(recibo.total_deducciones)}</span>
+          <span class="k">Retención ISR</span><span class="v">${dinero(retencionIsr)}</span>
+        </div>
+        <div class="pill neto"><span>Importe neto</span><span>${dinero(recibo.neto)}</span></div>
+      </div>
+    </div>
+
+    <div class="letra"><b>Importe con letra:</b> ${esc(importeConLetra(recibo.neto))}</div>
+    <div class="leyenda">
+      Recibí de la compañía arriba mencionada la cantidad neta a que este documento se refiere, estando conforme
+      con las percepciones y las deducciones que en él aparecen especificadas, no reservándome ninguna
+      reclamación posterior.
+    </div>
 
     <div class="firma">
       <div></div>
-      Recibí de conformidad — ${recibo.empleado}
+      FIRMA DEL EMPLEADO — ${esc(recibo.empleado)}
     </div>
-    <div class="sub" style="margin-top:28px; text-align:center">Generado el ${hoy()}</div>
+    <div class="pie">Generado el ${esc(hoy())}</div>
   </body></html>`
 }

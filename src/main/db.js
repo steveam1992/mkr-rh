@@ -345,6 +345,42 @@ export function init() {
       UNIQUE (periodo_id, empleado_id)
     );
 
+    -- Pagos de creditos hechos antes del sistema o capturados a mano (viaja con la sincronizacion).
+    CREATE TABLE IF NOT EXISTS concepto_historico (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      concepto_id INTEGER NOT NULL REFERENCES conceptos_empleado(id) ON DELETE CASCADE,
+      fecha TEXT NOT NULL,
+      importe REAL NOT NULL DEFAULT 0,
+      nota TEXT,
+      creado_en TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+
+    -- Servidor SMTP para enviar recibos por correo. SOLO local: nunca se sincroniza
+    -- porque guarda una contrasena (cifrada con el almacen seguro del sistema operativo).
+    CREATE TABLE IF NOT EXISTS smtp_config (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      host TEXT NOT NULL DEFAULT '',
+      puerto INTEGER NOT NULL DEFAULT 587,
+      seguro INTEGER NOT NULL DEFAULT 0,
+      usuario TEXT,
+      password_cifrado TEXT,
+      remitente_nombre TEXT,
+      remitente_correo TEXT,
+      asunto TEXT,
+      mensaje TEXT
+    );
+
+    -- Bitacora local de envios de recibos.
+    CREATE TABLE IF NOT EXISTS nomina_envios (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      recibo_id INTEGER NOT NULL REFERENCES nomina_recibos(id) ON DELETE CASCADE,
+      correo TEXT NOT NULL,
+      estatus TEXT NOT NULL,
+      error TEXT,
+      enviado_en TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_envios_recibo ON nomina_envios(recibo_id);
+
     CREATE INDEX IF NOT EXISTS idx_empleados_estatus ON empleados(estatus);
     CREATE INDEX IF NOT EXISTS idx_documentos_empleado ON documentos(empleado_id);
     CREATE INDEX IF NOT EXISTS idx_vacaciones_empleado ON vacaciones(empleado_id);
@@ -355,6 +391,11 @@ export function init() {
   // Bases creadas antes de que existieran los conceptos del empleado.
   ensureColumn('nomina_recibos', 'percepciones_exentas', 'REAL NOT NULL DEFAULT 0')
   ensureColumn('nomina_recibos', 'fonacot', 'REAL NOT NULL DEFAULT 0')
+
+  // Geocerca del marcaje web (opcional: sin coordenadas se puede marcar desde cualquier lugar).
+  ensureColumn('configuracion', 'oficina_lat', 'REAL')
+  ensureColumn('configuracion', 'oficina_lng', 'REAL')
+  ensureColumn('configuracion', 'oficina_radio_m', 'INTEGER NOT NULL DEFAULT 100')
 
   const instalacionNueva = seedConfiguracion()
   seedTablaVacaciones()

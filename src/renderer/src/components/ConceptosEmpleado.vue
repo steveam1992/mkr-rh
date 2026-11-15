@@ -9,7 +9,32 @@
       <span class="muted">
         Entran solos a cada nómina; no hay que recapturarlos periodo a periodo.
       </span>
+      <span class="toolbar__fin">
+        <button class="btn-ghost btn-sm" title="Excel de ejemplo para cargar préstamos y descuentos anteriores" @click="plantillaHistorico">
+          Plantilla de histórico
+        </button>
+        <button class="btn-secondary btn-sm" :disabled="importando" title="Carga pagos anteriores de préstamos y descuentos de uno o varios empleados" @click="importarHistorico">
+          {{ importando ? 'Importando…' : 'Importar histórico' }}
+        </button>
+      </span>
     </div>
+
+    <section class="card" v-if="resultadoImport">
+      <div class="card__titulo">Resultado de la importación</div>
+      <p>
+        <b>{{ resultadoImport.pagos }}</b> pago(s) histórico(s) ·
+        <b>{{ resultadoImport.conceptosCreados }}</b> descuento(s) nuevo(s)
+        <span v-if="resultadoImport.duplicados"> · {{ resultadoImport.duplicados }} repetido(s) omitido(s)</span>
+      </p>
+      <div v-if="resultadoImport.errores.length">
+        <p style="color: var(--rojo, #d63031)">{{ resultadoImport.errores.length }} fila(s) con errores (no se importaron):</p>
+        <ul class="muted">
+          <li v-for="e in resultadoImport.errores.slice(0, 20)" :key="e.fila">Fila {{ e.fila }}: {{ e.mensaje }}</li>
+          <li v-if="resultadoImport.errores.length > 20">… y {{ resultadoImport.errores.length - 20 }} más</li>
+        </ul>
+      </div>
+      <button class="btn-ghost btn-sm" @click="resultadoImport = null">Cerrar</button>
+    </section>
 
     <section class="card" v-for="grupo in grupos" :key="grupo.tipo">
       <div class="card__titulo">{{ grupo.titulo }}</div>
@@ -180,6 +205,30 @@
           {{ formatMoney(historial.concepto.aplicado) }} de {{ formatMoney(historial.concepto.total_credito) }}
         </div>
 
+        <div class="card__titulo" style="margin-top: 8px">Pagos históricos (antes del sistema)</div>
+        <table class="data-table">
+          <thead><tr><th>Fecha</th><th>Nota</th><th class="num">Importe</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="h in historial.historico" :key="h.id">
+              <td class="principal">{{ formatFechaCorta(h.fecha) }}</td>
+              <td class="muted">{{ h.nota || '' }}</td>
+              <td class="num">{{ formatMoney(h.importe) }}</td>
+              <td><button class="icon-btn icon-btn--danger" title="Quitar pago" @click="quitarPago(h)">✕</button></td>
+            </tr>
+            <tr v-if="historial.historico.length === 0">
+              <td colspan="4" class="empty">Sin pagos históricos capturados</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="campos" style="margin: 8px 0 14px; align-items: flex-end">
+          <div class="campo"><label>Fecha del pago</label><input type="date" v-model="pago.fecha" /></div>
+          <div class="campo"><label>Importe</label><input type="number" min="0" step="0.01" v-model.number="pago.importe" /></div>
+          <div class="campo"><label>Nota (opcional)</label><input type="text" v-model="pago.nota" /></div>
+          <button class="btn-secondary btn-sm" @click="agregarPago">Agregar pago</button>
+        </div>
+        <p class="error" v-if="errorPago">{{ errorPago }}</p>
+
+        <div class="card__titulo">Descuentos en nómina</div>
         <table class="data-table">
           <thead><tr><th>Periodo</th><th>Fechas</th><th class="num">Descuento</th></tr></thead>
           <tbody>
@@ -244,7 +293,11 @@ export default {
       incluirInactivos: false,
       form: null,
       error: '',
-      historial: null
+      historial: null,
+      pago: { fecha: '', importe: null, nota: '' },
+      errorPago: '',
+      importando: false,
+      resultadoImport: null
     }
   },
   computed: {
@@ -347,7 +400,63 @@ export default {
       this.$emit('cambio')
     },
     async verHistorial(c) {
-      this.historial = { concepto: c, filas: await window.api.conceptos.aplicaciones(c.id) }
+      this.errorPago = ''
+      this.pago = { fecha: '', importe: null, nota: '' }
+      this.historial = {
+        concepto: c,
+        filas: await window.api.conceptos.aplicaciones(c.id),
+        historico: await window.api.conceptos.historico(c.id)
+      }
+    },
+    async recargarHistorial() {
+      const id = this.historial.concepto.id
+      await this.cargar()
+      const actual = this.conceptos.find((x) => x.id === id) || this.historial.concepto
+      this.historial = {
+        concepto: actual,
+        filas: await window.api.conceptos.aplicaciones(id),
+        historico: await window.api.conceptos.historico(id)
+      }
+      this.$emit('cambio')
+    },
+    async agregarPago() {
+      this.errorPago = ''
+      const res = await window.api.conceptos.historicoAgregar({
+        concepto_id: this.historial.concepto.id,
+        ...this.pago
+      })
+      if (!res.ok) {
+        this.errorPago = res.mensaje
+        return
+      }
+      this.pago = { fecha: '', importe: null, nota: '' }
+      await this.recargarHistorial()
+    },
+    async quitarPago(h) {
+      if (!confirm('¿Quitar este pago histórico? El saldo del crédito se recalcula.')) return
+      await window.api.conceptos.historicoEliminar(h.id)
+      await this.recargarHistorial()
+    },
+    async plantillaHistorico() {
+      const res = await window.api.conceptos.plantillaHistorico()
+      if (res.ok) this.$store.dispatch('notificar', { mensaje: 'Plantilla guardada' })
+      else if (res.mensaje) this.$store.dispatch('notificar', { mensaje: res.mensaje, tipo: 'error' })
+    },
+    async importarHistorico() {
+      this.importando = true
+      try {
+        const res = await window.api.conceptos.importarHistorico({ usuario_id: this.usuarioActual?.id })
+        if (res.canceled) return
+        if (!res.ok) {
+          this.$store.dispatch('notificar', { mensaje: res.mensaje, tipo: 'error' })
+          return
+        }
+        this.resultadoImport = res
+        await this.cargar()
+        this.$emit('cambio')
+      } finally {
+        this.importando = false
+      }
     }
   }
 }
@@ -358,6 +467,12 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.toolbar__fin {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 8px;
 }
 
 .inactivo {

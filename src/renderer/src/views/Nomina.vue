@@ -48,6 +48,15 @@
             </div>
           </div>
           <div class="page__acciones">
+            <button
+              class="btn-ghost btn-sm"
+              v-if="recibos.length"
+              :disabled="enviando"
+              title="Envía el recibo en PDF a los empleados que tienen correo"
+              @click="enviarPeriodo(false)"
+            >
+              {{ enviando ? 'Enviando…' : 'Enviar por correo' }}
+            </button>
             <template v-if="periodo.estatus === 'abierto'">
               <button class="btn-ghost btn-sm" @click="generar">Generar / actualizar</button>
               <button class="btn-ghost btn-sm" @click="sugerirAguinaldo">Aguinaldo</button>
@@ -62,6 +71,32 @@
           <div><span>Percepciones</span><b>{{ formatMoney(periodo.total_percepciones) }}</b></div>
           <div><span>Deducciones</span><b>{{ formatMoney(periodo.total_deducciones) }}</b></div>
           <div class="totales__neto"><span>Neto a pagar</span><b>{{ formatMoney(periodo.total_neto) }}</b></div>
+        </div>
+
+        <div class="card" v-if="resultadoEnvio" style="margin-bottom: 12px">
+          <div class="card__titulo">Resultado del envío</div>
+          <p>
+            <b>{{ resultadoEnvio.enviados }}</b> enviado(s)
+            <span v-if="resultadoEnvio.ya_enviados"> · {{ resultadoEnvio.ya_enviados }} ya enviado(s) antes</span>
+          </p>
+          <p v-if="resultadoEnvio.sin_correo.length" class="muted">
+            Sin correo registrado ({{ resultadoEnvio.sin_correo.length }}): {{ resultadoEnvio.sin_correo.join(', ') }}
+          </p>
+          <p v-if="resultadoEnvio.fallidos.length" style="color: var(--rojo, #d63031)">
+            No se pudo enviar a:
+            <span v-for="(f, i) in resultadoEnvio.fallidos" :key="i"><br />· {{ f.empleado }} — {{ f.mensaje }}</span>
+          </p>
+          <div class="page__acciones" style="margin-top: 8px">
+            <button
+              class="btn-ghost btn-sm"
+              v-if="resultadoEnvio.ya_enviados"
+              :disabled="enviando"
+              @click="enviarPeriodo(true)"
+            >
+              Reenviar a todos
+            </button>
+            <button class="btn-ghost btn-sm" @click="resultadoEnvio = null">Cerrar</button>
+          </div>
         </div>
 
         <div class="table-scroll">
@@ -86,6 +121,8 @@
                 <td>
                   <div class="principal clickable" @click="$router.push(`/empleados/${r.empleado_id}`)">{{ r.empleado }}</div>
                   <div class="muted">{{ r.puesto || 'Sin puesto' }}</div>
+                  <div class="muted" v-if="r.envio_estatus === 'enviado'" :title="r.envio_fecha">✉ Enviado</div>
+                  <div class="muted" v-else-if="r.envio_estatus === 'error'" style="color: var(--rojo, #d63031)">✉ Falló el envío</div>
                 </td>
                 <td class="num">
                   {{ r.dias_trabajados }}
@@ -105,6 +142,14 @@
                   <div class="acciones">
                     <button class="icon-btn" title="Editar importes" v-if="periodo.estatus === 'abierto'" @click="editar(r)">✎</button>
                     <button class="icon-btn" title="Recibo en PDF" @click="imprimir(r)">⇩</button>
+                    <button
+                      class="icon-btn"
+                      :title="r.correo ? 'Enviar recibo a ' + r.correo : 'El empleado no tiene correo'"
+                      :disabled="!r.correo || enviando"
+                      @click="enviarRecibo(r)"
+                    >
+                      ✉
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -347,6 +392,8 @@ export default {
       conceptosRecibo: [],
       ETIQUETA_CONCEPTO,
       aguinaldos: null,
+      enviando: false,
+      resultadoEnvio: null,
       error: ''
     }
   },
@@ -460,6 +507,39 @@ export default {
       const res = await window.api.nomina.imprimirRecibo(recibo.id)
       if (res.ok) this.$store.dispatch('notificar', { mensaje: 'Recibo guardado en PDF' })
       else if (res.mensaje) this.$store.dispatch('notificar', { mensaje: res.mensaje, tipo: 'error' })
+    },
+
+    async enviarRecibo(recibo) {
+      this.enviando = true
+      try {
+        const res = await window.api.correo.enviarRecibo(recibo.id)
+        this.$store.dispatch('notificar', res.ok
+          ? { mensaje: `Recibo enviado a ${res.correo}` }
+          : { mensaje: res.mensaje, tipo: 'error' })
+        await this.refrescar()
+      } finally {
+        this.enviando = false
+      }
+    },
+    async enviarPeriodo(reenviar) {
+      const pendientes = this.recibos.filter((r) => r.correo).length
+      const sin = this.recibos.length - pendientes
+      const texto = reenviar
+        ? `¿Reenviar los recibos de "${this.periodo.nombre}" a los ${pendientes} empleado(s) con correo?`
+        : `Se enviará el recibo en PDF a los empleados con correo (${pendientes} de ${this.recibos.length}${sin ? `; ${sin} sin correo se omiten` : ''}). Los que ya lo recibieron no se repiten. ¿Continuar?`
+      if (!confirm(texto)) return
+      this.enviando = true
+      try {
+        const res = await window.api.correo.enviarPeriodo({ periodo_id: this.periodo.id, reenviar })
+        if (!res.ok) {
+          this.$store.dispatch('notificar', { mensaje: res.mensaje, tipo: 'error' })
+          return
+        }
+        this.resultadoEnvio = res
+        await this.refrescar()
+      } finally {
+        this.enviando = false
+      }
     },
 
     async sugerirAguinaldo() {

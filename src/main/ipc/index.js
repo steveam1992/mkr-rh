@@ -11,6 +11,7 @@ import * as incapacidades from './incapacidades'
 import * as permisos from './permisos'
 import * as asistencia from './asistencia'
 import * as nomina from './nomina'
+import * as correo from './correo'
 import * as dashboard from './dashboard'
 import * as reportes from './reportes'
 import * as sync from './sync'
@@ -29,6 +30,7 @@ export function registerIpc(ipcMain, getDb, motor) {
   permisos.register(ipcMain, getDb)
   asistencia.register(ipcMain, getDb)
   nomina.register(ipcMain, getDb)
+  correo.register(ipcMain, getDb)
   dashboard.register(ipcMain, getDb)
   reportes.register(ipcMain, getDb)
   sync.register(ipcMain, getDb, motor.sync, motor.vivo)

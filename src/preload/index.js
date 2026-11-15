@@ -98,7 +98,12 @@ contextBridge.exposeInMainWorld('bridge', {
     eliminar: invoke('conceptos:eliminar'),
     aplicaciones: invoke('conceptos:aplicaciones'),
     delRecibo: invoke('conceptos:delRecibo'),
-    creditosActivos: invoke('conceptos:creditosActivos')
+    creditosActivos: invoke('conceptos:creditosActivos'),
+    historico: invoke('conceptos:historico'),
+    historicoAgregar: invoke('conceptos:historicoAgregar'),
+    historicoEliminar: invoke('conceptos:historicoEliminar'),
+    plantillaHistorico: invoke('conceptos:plantillaHistorico'),
+    importarHistorico: invoke('conceptos:importarHistorico')
   },
   vacaciones: {
     listar: invoke('vacaciones:listar'),
@@ -161,6 +166,14 @@ contextBridge.exposeInMainWorld('bridge', {
     reabrirPeriodo: invoke('nomina:reabrirPeriodo'),
     eliminarPeriodo: invoke('nomina:eliminarPeriodo'),
     imprimirRecibo: invoke('nomina:imprimirRecibo')
+  },
+  correo: {
+    obtener: invoke('correo:obtener'),
+    guardar: invoke('correo:guardar'),
+    probar: invoke('correo:probar'),
+    enviarRecibo: invoke('correo:enviarRecibo'),
+    enviarPeriodo: invoke('correo:enviarPeriodo'),
+    envios: invoke('correo:envios')
   },
   dashboard: {
     resumen: invoke('dashboard:resumen'),

@@ -1,5 +1,6 @@
 import { app, BrowserWindow, Menu, ipcMain } from 'electron'
 import path from 'path'
+import icono from '../../build/icon.png?asset'
 import * as db from './db'
 import { registerIpc } from './ipc'
 import { crearSync } from './sync/mkrrh-sync.js'
@@ -14,6 +15,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 680,
     frame: false,
+    icon: icono,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js')
     }

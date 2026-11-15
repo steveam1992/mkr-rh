@@ -27,15 +27,18 @@ export const ENTIDADES = [
   {
     nombre: 'configuracion',
     singleton: true,
-    columnas: ['nombre_empresa', 'razon_social', 'logo', 'rfc', 'registro_patronal', 'direccion', 'telefono', 'correo', 'dias_aguinaldo', 'prima_vacacional', 'periodo_nomina', 'tolerancia_retardo', 'uma_diaria', 'subsidio_mensual', 'subsidio_tope', 'zona_horaria', 'checkin_web'],
+    columnas: ['nombre_empresa', 'razon_social', 'logo', 'rfc', 'registro_patronal', 'direccion', 'telefono', 'correo', 'dias_aguinaldo', 'prima_vacacional', 'periodo_nomina', 'tolerancia_retardo', 'uma_diaria', 'subsidio_mensual', 'subsidio_tope', 'zona_horaria', 'checkin_web', 'oficina_lat', 'oficina_lng', 'oficina_radio_m'],
     referencias: {},
     booleanas: ['checkin_web'],
     sensibles: ['rfc', 'registro_patronal'],
     extras: [
       { columna: 'zona_horaria', definicion: "TEXT NOT NULL DEFAULT 'America/Mexico_City'" },
-      { columna: 'checkin_web', definicion: "INTEGER NOT NULL DEFAULT 1" }
+      { columna: 'checkin_web', definicion: "INTEGER NOT NULL DEFAULT 1" },
+      { columna: 'oficina_lat', definicion: 'REAL' },
+      { columna: 'oficina_lng', definicion: 'REAL' },
+      { columna: 'oficina_radio_m', definicion: 'INTEGER NOT NULL DEFAULT 100' }
     ],
-    siVacio: { zona_horaria: () => 'America/Mexico_City' }
+    siVacio: { zona_horaria: () => 'America/Mexico_City', checkin_web: () => 1, oficina_radio_m: () => 100 }
   },
   {
     nombre: 'usuarios',
@@ -163,6 +166,12 @@ export const ENTIDADES = [
     referencias: { concepto_id: 'conceptos_empleado', periodo_id: 'nomina_periodos', recibo_id: 'nomina_recibos' },
     booleanas: [],
     claveNatural: ['concepto_id', 'periodo_id']
+  },
+  {
+    nombre: 'concepto_historico',
+    columnas: ['fecha', 'importe', 'nota', 'creado_en'],
+    referencias: { concepto_id: 'conceptos_empleado' },
+    booleanas: []
   },
   {
     nombre: 'vacaciones_tabla',
