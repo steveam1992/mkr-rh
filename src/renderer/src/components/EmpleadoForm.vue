@@ -475,7 +475,9 @@ export default {
           mensaje: this.esEdicion
             ? 'Empleado actualizado'
             : res.pin
-              ? `Empleado dado de alta. PIN de marcaje web: ${res.pin}. Entrégaselo ahora, no se vuelve a mostrar.`
+              ? res.pin_correo?.ok
+                ? `Empleado dado de alta. Su usuario y PIN de checador se enviaron a ${res.pin_correo.correo}.`
+                : `Empleado dado de alta. PIN de marcaje web: ${res.pin}. No se pudo enviar por correo (${res.pin_correo?.mensaje || 'sin detalle'}); entrégaselo ahora, no se vuelve a mostrar.`
               : 'Empleado dado de alta',
           duracion: res.pin ? 9000 : undefined
         })

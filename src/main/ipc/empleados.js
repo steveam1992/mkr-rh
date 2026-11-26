@@ -2,6 +2,7 @@ import { dialog } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { hashPassword } from '../db'
+import { enviarPinEmpleado } from './correo'
 import { limpiar, oNulo, num, hoy, round2, antiguedad, edad } from '../utils'
 import { salarioDiarioIntegrado, saldoVacaciones, calcularFiniquito } from '../lft'
 
@@ -210,7 +211,7 @@ export function register(ipcMain, getDb, sync) {
     }
   })
 
-  ipcMain.handle('empleados:crear', (event, data) => {
+  ipcMain.handle('empleados:crear', async (event, data) => {
     const res = insertarEmpleado(getDb(), data)
     if (!res.ok) return res
     // Con la sincronizacion configurada y con sesion, el empleado nace con PIN de marcaje web.
@@ -221,7 +222,9 @@ export function register(ipcMain, getDb, sync) {
       const { hash, salt } = hashPassword(pin)
       getDb().prepare('UPDATE empleados SET pin_hash = ?, pin_salt = ? WHERE id = ?').run(hash, salt, res.id)
       sync.sincronizar().catch(() => {}) // si no hay red, sube despues
-      return { ...res, pin }
+      const urlWeb = e.url ? `${String(e.url).replace(/\/+$/, '')}/${e.empresa}` : ''
+      const pin_correo = await enviarPinEmpleado(getDb(), res.id, pin, urlWeb)
+      return { ...res, pin, pin_correo }
     }
     return res
   })

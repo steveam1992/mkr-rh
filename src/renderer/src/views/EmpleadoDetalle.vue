@@ -606,7 +606,9 @@ export default {
         return
       }
       this.$store.dispatch('notificar', {
-        mensaje: `PIN guardado: ${this.pin.nuevo}. Entrégaselo ahora, no se vuelve a mostrar.`,
+        mensaje: res.pin_correo?.ok
+          ? `PIN guardado y enviado por correo a ${res.pin_correo.correo}.`
+          : `PIN guardado: ${this.pin.nuevo}. No se pudo enviar por correo (${res.pin_correo?.mensaje || 'sin detalle'}); entrégaselo ahora, no se vuelve a mostrar.`,
         duracion: 9000
       })
       this.pin.activo = true

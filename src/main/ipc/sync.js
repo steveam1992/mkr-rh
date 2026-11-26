@@ -1,4 +1,5 @@
 import { hashPassword } from '../db'
+import { enviarPinEmpleado } from './correo'
 
 // Sincronizacion con la API (MKR RH v2). La app sigue funcionando sin internet: esto solo
 // configura a que servidor/empresa se conecta este equipo y muestra el estado.
@@ -54,12 +55,15 @@ export function register(ipcMain, getDb, sync, vivo) {
     return { tiene_pin: !!e?.tiene_pin }
   })
 
-  ipcMain.handle('sync:establecerPin', (event, { id, pin }) => {
+  ipcMain.handle('sync:establecerPin', async (event, { id, pin, enviar = true }) => {
     if (!/^\d{4,8}$/.test(String(pin || ''))) return { ok: false, mensaje: 'El PIN debe tener de 4 a 8 dígitos' }
     const { hash, salt } = hashPassword(String(pin))
     const r = getDb().prepare('UPDATE empleados SET pin_hash = ?, pin_salt = ? WHERE id = ?').run(hash, salt, id)
     if (!r.changes) return { ok: false, mensaje: 'Empleado no encontrado' }
     sync.sincronizar().catch(() => {}) // el trigger ya lo marco pendiente; si no hay red sube despues
-    return { ok: true }
+    if (!enviar) return { ok: true }
+    const e = sync.estado()
+    const urlWeb = e.url ? `${String(e.url).replace(/\/+$/, '')}/${e.empresa}` : ''
+    return { ok: true, pin_correo: await enviarPinEmpleado(getDb(), id, String(pin), urlWeb) }
   })
 }

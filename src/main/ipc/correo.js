@@ -118,6 +118,53 @@ async function enviarUno(db, transporte, c, reciboId) {
   }
 }
 
+const ASUNTO_PIN = 'Tu acceso al checador'
+const MENSAJE_PIN =
+  'Hola {nombre},\n\nTus datos para marcar entrada y salida en el checador son:\n\n' +
+  '  Usuario (número de empleado): {usuario}\n  PIN: {pin}\n{enlace}\n' +
+  'Guarda este mensaje en un lugar seguro y no compartas tu PIN con nadie.\n\nSaludos,\n{empresa}'
+
+/**
+ * Manda al correo del empleado su usuario (numero de empleado) y su PIN de checador.
+ * Nunca lanza: devuelve { ok, correo } o { ok:false, motivo, mensaje } para que quien alta o
+ * cambia el PIN pueda avisar a RH y entregarselo por otro medio.
+ */
+export async function enviarPinEmpleado(db, empleadoId, pin, urlWeb) {
+  const c = leerConfig(db)
+  if (!vista(c).configurado) {
+    return { ok: false, motivo: 'sin_smtp', mensaje: 'Correo no configurado (Ajustes → Correo de recibos)' }
+  }
+  const emp = db
+    .prepare('SELECT numero_empleado, nombre, apellido_paterno, correo FROM empleados WHERE id = ?')
+    .get(empleadoId)
+  if (!emp) return { ok: false, motivo: 'no_encontrado', mensaje: 'Empleado no encontrado' }
+  const correo = limpiar(emp.correo)
+  if (!correo) return { ok: false, motivo: 'sin_correo', mensaje: 'El empleado no tiene correo' }
+  if (!RE_CORREO.test(correo)) return { ok: false, motivo: 'correo_invalido', mensaje: `Correo inválido: ${correo}` }
+
+  const cfg = db.prepare('SELECT nombre_empresa, oficina_lat, oficina_lng FROM configuracion WHERE id = 1').get()
+  // Con geocerca configurada (coordenadas de la oficina) el marcaje se hace desde ahi, asi que
+  // no se manda la liga del checador.
+  const hayGeocerca = cfg?.oficina_lat != null && cfg?.oficina_lng != null
+  if (hayGeocerca) urlWeb = ''
+  const texto = rellenar(MENSAJE_PIN, {
+    nombre: limpiar(`${emp.nombre} ${emp.apellido_paterno}`).replace(/\s+/g, ' '),
+    usuario: emp.numero_empleado,
+    pin,
+    enlace: urlWeb ? `  Checador: ${urlWeb}\n` : '',
+    empresa: cfg?.nombre_empresa || ''
+  })
+  const transporte = transporteDe(c)
+  try {
+    await transporte.sendMail({ from: de(c, cfg), to: correo, subject: ASUNTO_PIN, text: texto })
+    return { ok: true, correo }
+  } catch (e) {
+    return { ok: false, motivo: 'error', mensaje: mensajeError(e), correo }
+  } finally {
+    transporte.close()
+  }
+}
+
 export function register(ipcMain, getDb) {
   ipcMain.handle('correo:obtener', () => vista(leerConfig(getDb())))
 
