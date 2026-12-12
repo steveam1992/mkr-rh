@@ -1,5 +1,6 @@
 import { hashPassword, verifyPassword } from '../db'
 import { limpiar } from '../utils'
+import { iniciarSesion, cerrarSesion, usuarioDeSesion, validarPassword } from './seguridad'
 
 const ROLES = ['admin', 'rh', 'supervisor', 'consulta']
 
@@ -24,14 +25,47 @@ async function existeEnServidor(sync, usuario) {
   }
 }
 
+// Limite de intentos: tras MAX_FALLOS seguidos la cuenta se bloquea BLOQUEO_MS (solo en memoria).
+const MAX_FALLOS = 5
+const BLOQUEO_MS = 5 * 60 * 1000
+const intentos = new Map()
+
+function bloqueado(clave) {
+  const r = intentos.get(clave)
+  if (!r?.hasta) return 0
+  if (r.hasta <= Date.now()) { intentos.delete(clave); return 0 }
+  return Math.ceil((r.hasta - Date.now()) / 60000)
+}
+
+function registrarFallo(clave) {
+  if (!intentos.has(clave) && intentos.size > 1000) intentos.clear()
+  const r = intentos.get(clave) || { fallos: 0, hasta: 0 }
+  r.fallos += 1
+  if (r.fallos >= MAX_FALLOS) { r.fallos = 0; r.hasta = Date.now() + BLOQUEO_MS }
+  intentos.set(clave, r)
+}
+
 export function register(ipcMain, getDb, sync) {
-  ipcMain.handle('auth:login', (event, { usuario, password }) => {
+  ipcMain.handle('auth:login', (event, { usuario, password } = {}) => {
     const db = getDb()
-    const row = db.prepare('SELECT * FROM usuarios WHERE usuario = ? AND activo = 1').get(usuario || '')
-    if (!row || !verifyPassword(password || '', row.salt, row.password_hash)) {
+    const nombre = typeof usuario === 'string' ? usuario : ''
+    const clave = 'login:' + nombre.toLowerCase()
+    const min = bloqueado(clave)
+    if (min) return { ok: false, mensaje: `Demasiados intentos fallidos. Intenta de nuevo en ${min} minuto(s)` }
+    const pw = typeof password === 'string' && password.length <= 200 ? password : ''
+    const row = db.prepare('SELECT * FROM usuarios WHERE usuario = ? AND activo = 1').get(nombre)
+    if (!row || !verifyPassword(pw, row.salt, row.password_hash)) {
+      registrarFallo(clave)
       return { ok: false, mensaje: 'Usuario o contraseña incorrectos' }
     }
+    intentos.delete(clave)
+    iniciarSesion(row.id)
     return { ok: true, usuario: toPublic(row) }
+  })
+
+  ipcMain.handle('auth:logout', () => {
+    cerrarSesion()
+    return { ok: true }
   })
 
   ipcMain.handle('auth:listarUsuarios', () => {
@@ -45,7 +79,8 @@ export function register(ipcMain, getDb, sync) {
     if (!user) return { ok: false, mensaje: 'Escribe el nombre de usuario' }
     if (/\s/.test(user)) return { ok: false, mensaje: 'El nombre de usuario no puede llevar espacios' }
     if (!limpiar(nombre)) return { ok: false, mensaje: 'Escribe el nombre de la persona' }
-    if ((password || '').length < 4) return { ok: false, mensaje: 'La contraseña debe tener al menos 4 caracteres' }
+    const errPw = validarPassword(password)
+    if (errPw) return { ok: false, mensaje: errPw }
     // Sin distinguir mayusculas: el servidor tampoco las distingue ("Ana" y "ana" chocarian al sincronizar).
     if (db.prepare('SELECT id FROM usuarios WHERE lower(usuario) = lower(?)').get(user) || (await existeEnServidor(sync, user))) {
       return { ok: false, mensaje: 'Ese nombre de usuario ya existe' }
@@ -97,30 +132,36 @@ export function register(ipcMain, getDb, sync) {
     }
   })
 
-  ipcMain.handle('auth:cambiarPassword', (event, { usuario_id, passwordActual, passwordNueva }) => {
+  ipcMain.handle('auth:cambiarPassword', (event, { passwordActual, passwordNueva } = {}) => {
     const db = getDb()
+    // Siempre la cuenta de la sesion; el id que mande el renderer se ignora.
+    const usuario_id = usuarioDeSesion(db)?.id
     const row = db.prepare('SELECT * FROM usuarios WHERE id = ?').get(usuario_id)
-    if (!row || !verifyPassword(passwordActual || '', row.salt, row.password_hash)) {
+    const clave = 'cambiar:' + usuario_id
+    const min = bloqueado(clave)
+    if (min) return { ok: false, mensaje: `Demasiados intentos fallidos. Intenta de nuevo en ${min} minuto(s)` }
+    const actual = typeof passwordActual === 'string' && passwordActual.length <= 200 ? passwordActual : ''
+    if (!row || !verifyPassword(actual, row.salt, row.password_hash)) {
+      registrarFallo(clave)
       return { ok: false, mensaje: 'La contraseña actual no es correcta' }
     }
-    if ((passwordNueva || '').length < 4) {
-      return { ok: false, mensaje: 'La contraseña nueva debe tener al menos 4 caracteres' }
-    }
+    intentos.delete(clave)
+    const errPw = validarPassword(passwordNueva)
+    if (errPw) return { ok: false, mensaje: errPw }
     const { hash, salt } = hashPassword(passwordNueva)
     db.prepare('UPDATE usuarios SET password_hash = ?, salt = ? WHERE id = ?').run(hash, salt, usuario_id)
     return { ok: true }
   })
 
   // Restablecer la contrasena de otra cuenta: solo tiene sentido para un administrador,
-  // el renderer ya oculta la accion para los demas roles.
+  // el wrapper de seguridad.js exige rol admin.
   ipcMain.handle('auth:restablecerPassword', (event, { id, passwordNueva }) => {
     const db = getDb()
     if (!db.prepare('SELECT id FROM usuarios WHERE id = ?').get(id)) {
       return { ok: false, mensaje: 'Usuario no encontrado' }
     }
-    if ((passwordNueva || '').length < 4) {
-      return { ok: false, mensaje: 'La contraseña debe tener al menos 4 caracteres' }
-    }
+    const errPw = validarPassword(passwordNueva)
+    if (errPw) return { ok: false, mensaje: errPw }
     const { hash, salt } = hashPassword(passwordNueva)
     db.prepare('UPDATE usuarios SET password_hash = ?, salt = ? WHERE id = ?').run(hash, salt, id)
     return { ok: true }

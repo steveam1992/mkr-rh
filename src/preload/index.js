@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('bridge', {
   },
   auth: {
     login: invoke('auth:login'),
+    logout: invoke('auth:logout'),
     listarUsuarios: invoke('auth:listarUsuarios'),
     crearUsuario: invoke('auth:crearUsuario'),
     actualizarUsuario: invoke('auth:actualizarUsuario'),

@@ -7,10 +7,10 @@
       </div>
       <div class="page__acciones">
         <button class="btn-secondary" @click="descargarLayout">Descargar layout</button>
-        <button class="btn-secondary" :disabled="importando" @click="importar">
+        <button v-if="puedeAdministrar" class="btn-secondary" :disabled="importando" @click="importar">
           {{ importando ? 'Importando...' : 'Importar empleados' }}
         </button>
-        <button class="btn-primary" @click="abrirNuevo">+ Nuevo empleado</button>
+        <button v-if="puedeAdministrar" class="btn-primary" @click="abrirNuevo">+ Nuevo empleado</button>
       </div>
     </div>
 
@@ -134,7 +134,7 @@ export default {
     }
   },
   computed: {
-    ...mapGetters(['departamentos', 'puestos', 'usuarioActual']),
+    ...mapGetters(['departamentos', 'puestos', 'usuarioActual', 'puedeAdministrar']),
     etiquetaEstatus() {
       return { activo: 'activos', baja: 'dados de baja', todos: 'todos' }[this.filtros.estatus]
     }

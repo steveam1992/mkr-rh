@@ -1,9 +1,31 @@
-import { limpiar, oNulo, num, hoy, round2, fecha, aIso, diasEntre } from '../utils'
+import { limpiar, oNulo, num, hoy, round2, fecha, aIso, diasEntre, esFechaIso, enRango } from '../utils'
+import { usuarioDeSesion } from './seguridad'
 import { saldoVacaciones, vencimientoPeriodo } from '../lft'
 
 
 function tablaVacaciones(db) {
   return db.prepare('SELECT * FROM vacaciones_tabla ORDER BY anio').all()
+}
+
+const MAX_DIAS_RANGO = 366
+const MAX_AJUSTE = 365
+const TRANSICIONES = {
+  pendiente: ['aprobada', 'rechazada', 'cancelada'],
+  aprobada: ['disfrutada', 'cancelada']
+}
+
+function traslapeCon(db, empleado_id, inicio, fin, excluirId = 0) {
+  return db.prepare(
+    `SELECT * FROM vacaciones
+     WHERE empleado_id = ? AND id <> ? AND estatus IN ('pendiente', 'aprobada', 'disfrutada')
+       AND fecha_inicio <= ? AND fecha_fin >= ?`
+  ).get(empleado_id, excluirId, fin, inicio)
+}
+
+// Solo rh/admin pueden aprobar directo o forzar un saldo insuficiente.
+function esRh(db) {
+  const u = usuarioDeSesion(db)
+  return u?.rol === 'rh' || u?.rol === 'admin'
 }
 
 function diasDescanso(empleado) {
@@ -141,8 +163,10 @@ export function register(ipcMain, getDb) {
   ipcMain.handle('vacaciones:calcularDias', (event, { empleado_id, fecha_inicio, fecha_fin }) => {
     const db = getDb()
     const vacio = { dias: 0, naturales: 0, enDescanso: 0, enFestivo: 0 }
-    if (!fecha_inicio || !fecha_fin || fecha_fin < fecha_inicio) return vacio
+    if (!esFechaIso(fecha_inicio) || !esFechaIso(fecha_fin) || fecha_fin < fecha_inicio) return vacio
+    if (diasEntre(fecha_inicio, fecha_fin) > MAX_DIAS_RANGO) return vacio
     const empleado = db.prepare('SELECT * FROM empleados WHERE id = ?').get(empleado_id)
+    if (!empleado) return vacio
     const desglose = desgloseDias(db, empleado, fecha_inicio, fecha_fin)
     return {
       dias: desglose.habiles,
@@ -157,26 +181,28 @@ export function register(ipcMain, getDb) {
     const empleado = db.prepare('SELECT * FROM empleados WHERE id = ?').get(data.empleado_id)
     if (!empleado) return { ok: false, mensaje: 'Selecciona al empleado' }
     if (empleado.estatus !== 'activo') return { ok: false, mensaje: 'El empleado está dado de baja' }
-    if (!data.fecha_inicio || !data.fecha_fin) return { ok: false, mensaje: 'Captura las fechas de inicio y fin' }
+    if (!esFechaIso(data.fecha_inicio) || !esFechaIso(data.fecha_fin)) {
+      return { ok: false, mensaje: 'Captura fechas válidas de inicio y fin' }
+    }
     if (data.fecha_fin < data.fecha_inicio) return { ok: false, mensaje: 'La fecha de fin no puede ser anterior al inicio' }
+    if (diasEntre(data.fecha_inicio, data.fecha_fin) > MAX_DIAS_RANGO) {
+      return { ok: false, mensaje: 'El periodo no puede ser mayor a un año' }
+    }
     if (data.fecha_inicio < empleado.fecha_ingreso) {
       return { ok: false, mensaje: 'Las vacaciones no pueden empezar antes del ingreso' }
     }
 
-    const traslape = db.prepare(
-      `SELECT * FROM vacaciones
-       WHERE empleado_id = ? AND estatus IN ('pendiente', 'aprobada', 'disfrutada')
-         AND fecha_inicio <= ? AND fecha_fin >= ?`
-    ).get(data.empleado_id, data.fecha_fin, data.fecha_inicio)
+    const traslape = traslapeCon(db, data.empleado_id, data.fecha_inicio, data.fecha_fin)
     if (traslape) {
       return { ok: false, mensaje: `Ya hay vacaciones registradas del ${traslape.fecha_inicio} al ${traslape.fecha_fin}` }
     }
 
-    const dias = num(data.dias) || diasHabiles(db, empleado, data.fecha_inicio, data.fecha_fin)
+    // Los dias siempre se calculan aqui; el valor que mande el cliente se ignora.
+    const dias = diasHabiles(db, empleado, data.fecha_inicio, data.fecha_fin)
     if (dias <= 0) return { ok: false, mensaje: 'El periodo no tiene días hábiles que descontar' }
 
     const saldo = saldoDe(db, empleado)
-    if (dias > saldo.disponibles && !data.forzar) {
+    if (dias > saldo.disponibles && !(data.forzar && esRh(db))) {
       return {
         ok: false,
         requiereConfirmacion: true,
@@ -190,26 +216,45 @@ export function register(ipcMain, getDb) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       data.empleado_id, data.fecha_inicio, data.fecha_fin, round2(dias),
-      num(data.periodo) || saldo.anios || 1, oNulo(data.motivo),
-      data.estatus === 'aprobada' ? 'aprobada' : 'pendiente',
+      enRango(data.periodo, 1, 100) && num(data.periodo) ? Math.trunc(num(data.periodo)) : saldo.anios || 1,
+      oNulo(data.motivo && String(data.motivo).slice(0, 500)),
+      data.estatus === 'aprobada' && esRh(db) ? 'aprobada' : 'pendiente',
       data.pagar_prima ? 1 : 0,
       data.usuario_id || null
     )
     return { ok: true, id: Number(info.lastInsertRowid) }
   })
 
-  ipcMain.handle('vacaciones:resolver', (event, { id, estatus, comentario, usuario_id }) => {
+  ipcMain.handle('vacaciones:resolver', (event, { id, estatus, comentario, usuario_id, forzar: data_forzar }) => {
     const db = getDb()
     const solicitud = db.prepare('SELECT * FROM vacaciones WHERE id = ?').get(id)
     if (!solicitud) return { ok: false, mensaje: 'Solicitud no encontrada' }
 
     const permitidos = ['aprobada', 'rechazada', 'cancelada', 'disfrutada']
     if (!permitidos.includes(estatus)) return { ok: false, mensaje: 'Estatus no válido' }
+    if (!(TRANSICIONES[solicitud.estatus] || []).includes(estatus)) {
+      return { ok: false, mensaje: `Una solicitud ${solicitud.estatus} no puede pasar a ${estatus}` }
+    }
+
+    let dias = solicitud.dias
+    if (estatus === 'aprobada') {
+      const empleado = db.prepare('SELECT * FROM empleados WHERE id = ?').get(solicitud.empleado_id)
+      if (!empleado || empleado.estatus !== 'activo') return { ok: false, mensaje: 'El empleado está dado de baja' }
+      const traslape = traslapeCon(db, solicitud.empleado_id, solicitud.fecha_inicio, solicitud.fecha_fin, solicitud.id)
+      if (traslape) {
+        return { ok: false, mensaje: `Se empalma con vacaciones del ${traslape.fecha_inicio} al ${traslape.fecha_fin}` }
+      }
+      dias = diasHabiles(db, empleado, solicitud.fecha_inicio, solicitud.fecha_fin)
+      const saldo = saldoDe(db, empleado)
+      if (dias > saldo.disponibles && !data_forzar) {
+        return { ok: false, mensaje: `El empleado solo tiene ${saldo.disponibles} día(s) disponibles y la solicitud es de ${dias}` }
+      }
+    }
 
     db.prepare(
-      `UPDATE vacaciones SET estatus = ?, comentario = ?, resuelto_por = ?, fecha_resolucion = ?
+      `UPDATE vacaciones SET estatus = ?, comentario = ?, resuelto_por = ?, fecha_resolucion = ?, dias = ?
        WHERE id = ?`
-    ).run(estatus, oNulo(comentario), usuario_id || null, hoy(), id)
+    ).run(estatus, oNulo(comentario && String(comentario).slice(0, 500)), usuario_id || null, hoy(), round2(dias), id)
     return { ok: true }
   })
 
@@ -233,9 +278,13 @@ export function register(ipcMain, getDb) {
     const db = getDb()
     const dias = num(data.dias)
     if (!dias) return { ok: false, mensaje: 'El ajuste no puede ser de 0 días' }
+    if (Math.abs(dias) > MAX_AJUSTE) return { ok: false, mensaje: `El ajuste no puede pasar de ${MAX_AJUSTE} días` }
     if (!limpiar(data.motivo)) return { ok: false, mensaje: 'Escribe el motivo del ajuste' }
+    if (!db.prepare('SELECT id FROM empleados WHERE id = ?').get(data.empleado_id)) {
+      return { ok: false, mensaje: 'Empleado no encontrado' }
+    }
     db.prepare('INSERT INTO vacaciones_ajustes (empleado_id, dias, motivo, usuario_id) VALUES (?, ?, ?, ?)')
-      .run(data.empleado_id, round2(dias), limpiar(data.motivo), data.usuario_id || null)
+      .run(data.empleado_id, round2(dias), limpiar(data.motivo).slice(0, 300), data.usuario_id || null)
     return { ok: true }
   })
 

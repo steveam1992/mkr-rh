@@ -62,18 +62,18 @@
               <td>{{ v.motivo || '—' }}</td>
               <td>
                 <div class="acciones">
-                  <template v-if="v.estatus === 'pendiente'">
+                  <template v-if="v.estatus === 'pendiente' && puedeAdministrar">
                     <button class="btn-secondary btn-sm" @click="resolver(v, 'aprobada')">Aprobar</button>
                     <button class="btn-ghost btn-sm" @click="resolver(v, 'rechazada')">Rechazar</button>
                   </template>
                   <button
                     class="btn-ghost btn-sm"
-                    v-else-if="v.estatus === 'aprobada' && v.fecha_fin < hoyIso()"
+                    v-else-if="v.estatus === 'aprobada' && v.fecha_fin < hoyIso() && puedeAdministrar"
                     @click="resolver(v, 'disfrutada')"
                   >
                     Marcar disfrutada
                   </button>
-                  <button class="icon-btn icon-btn--danger" title="Eliminar" @click="eliminar(v)">✕</button>
+                  <button v-if="puedeAdministrar" class="icon-btn icon-btn--danger" title="Eliminar" @click="eliminar(v)">✕</button>
                 </div>
               </td>
             </tr>
@@ -134,7 +134,7 @@
               </td>
               <td>
                 <div class="acciones">
-                  <button class="btn-ghost btn-sm" @click="abrirAjuste(s)">Ajustar</button>
+                  <button v-if="puedeAdministrar" class="btn-ghost btn-sm" @click="abrirAjuste(s)">Ajustar</button>
                   <button class="btn-secondary btn-sm" @click="abrirNueva(s.id)">Registrar</button>
                 </div>
               </td>
@@ -197,7 +197,7 @@
             Pagar prima vacacional en la nómina del periodo
           </label>
         </div>
-        <div class="campo">
+        <div class="campo" v-if="puedeAdministrar">
           <label class="checkbox">
             <input type="checkbox" v-model="aprobarDirecto" />
             Registrar ya aprobadas
@@ -289,7 +289,7 @@ export default {
     }
   },
   computed: {
-    ...mapGetters(['departamentos', 'usuarioActual']),
+    ...mapGetters(['departamentos', 'usuarioActual', 'puedeAdministrar']),
     pendientes() {
       return this.solicitudes.filter((s) => s.estatus === 'pendiente').length
     }

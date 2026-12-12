@@ -1,3 +1,4 @@
+import { protegerIpc } from './seguridad'
 import * as setup from './setup'
 import * as auth from './auth'
 import * as config from './config'
@@ -16,7 +17,8 @@ import * as dashboard from './dashboard'
 import * as reportes from './reportes'
 import * as sync from './sync'
 
-export function registerIpc(ipcMain, getDb, motor) {
+export function registerIpc(rawIpcMain, getDb, motor) {
+  const ipcMain = protegerIpc(rawIpcMain, getDb)
   setup.register(ipcMain, getDb, motor.sync, motor.vivo)
   auth.register(ipcMain, getDb, motor.sync)
   config.register(ipcMain, getDb)

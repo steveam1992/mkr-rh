@@ -212,8 +212,8 @@ export default {
         this.error = 'Escribe el nombre de usuario'
         return
       }
-      if (this.admin.password.length < 4) {
-        this.error = 'La contraseña debe tener al menos 4 caracteres'
+      if (this.admin.password.length < 8 || !this.admin.password.trim()) {
+        this.error = 'La contraseña debe tener al menos 8 caracteres y no ser solo espacios'
         return
       }
       if (this.admin.password !== this.admin.confirmacion) {

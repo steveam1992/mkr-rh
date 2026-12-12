@@ -160,6 +160,7 @@ export function register(ipcMain, getDb) {
   })
 
   ipcMain.handle('documentos:abrirCarpeta', (event, empleado_id) => {
+    if (!Number.isInteger(empleado_id) || empleado_id <= 0) return { ok: false, mensaje: 'Empleado no válido' }
     shell.openPath(carpetaEmpleado(empleado_id))
     return { ok: true }
   })

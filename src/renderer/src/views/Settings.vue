@@ -573,6 +573,13 @@ export default {
   },
   async mounted() {
     this.form = { ...(this.empresa || {}) }
+    if (!this.esAdmin) {
+      // Sin rol admin solo se puede cambiar la propia contraseña; el main rechaza el resto.
+      this.tab = 'usuarios'
+      this.tabs = this.tabs.filter((t) => t.clave === 'usuarios')
+      this.usuarios = await window.api.auth.listarUsuarios()
+      return
+    }
     const [tabla, tarifa, festivos, usuarios] = await Promise.all([
       window.api.config.tablaVacaciones(),
       window.api.config.tarifaIsr(),

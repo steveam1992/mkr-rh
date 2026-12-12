@@ -15,7 +15,7 @@
       <template v-for="grupo in grupos" :key="grupo.titulo">
         <div class="sidebar__grupo">{{ grupo.titulo }}</div>
         <router-link
-          v-for="item in grupo.items"
+          v-for="item in visibles(grupo)"
           :key="item.path"
           :to="item.path"
           class="nav-link"
@@ -80,9 +80,9 @@ export default {
         {
           titulo: 'Administración',
           items: [
-            { path: '/nomina', label: 'Nómina', icono: 'dinero' },
+            { path: '/nomina', label: 'Nómina', icono: 'dinero', administrar: true },
             { path: '/bajas', label: 'Bajas', icono: 'salida' },
-            { path: '/catalogos', label: 'Catálogos', icono: 'catalogo' },
+            { path: '/catalogos', label: 'Catálogos', icono: 'catalogo', administrar: true },
             { path: '/reportes', label: 'Reportes', icono: 'reportes' }
           ]
         }
@@ -90,9 +90,12 @@ export default {
     }
   },
   computed: {
-    ...mapGetters(['usuarioActual', 'empresa'])
+    ...mapGetters(['usuarioActual', 'empresa', 'puedeAdministrar'])
   },
   methods: {
+    visibles(grupo) {
+      return grupo.items.filter((i) => !i.administrar || this.puedeAdministrar)
+    },
     // La raiz solo se marca en coincidencia exacta; el resto acepta subrutas
     // para que el detalle de un empleado siga resaltando "Empleados".
     esActivo(path) {
