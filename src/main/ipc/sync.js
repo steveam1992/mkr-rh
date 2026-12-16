@@ -42,6 +42,25 @@ export function register(ipcMain, getDb, sync, vivo) {
     return estado()
   })
 
+  // Notificaciones al API del cliente: las manda el servidor; la app solo las configura, prueba
+  // la conexion y muestra como va la cola. Necesitan que este equipo este conectado al servidor.
+  ipcMain.handle('notif:estado', () =>
+    seguro(async () => ({ estado: await sync.llamarApi('/panel/notificaciones/estado') }))
+  )
+
+  ipcMain.handle('notif:probar', (event, datos = {}) =>
+    seguro(async () => {
+      // Se prueba lo que esta en pantalla aunque todavia no se haya guardado ni sincronizado.
+      const cuerpo = {}
+      for (const campo of ['url', 'cabecera', 'token', 'secreto']) {
+        const v = String(datos[campo] ?? '').trim()
+        if (v) cuerpo[campo] = v
+      }
+      const resultado = await sync.llamarApi('/panel/notificaciones/probar', { metodo: 'POST', cuerpo })
+      return { resultado }
+    })
+  )
+
   ipcMain.handle('sync:avisos', () => sync.avisos())
   ipcMain.handle('sync:marcarAvisosVistos', () => {
     sync.marcarAvisosVistos()

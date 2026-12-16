@@ -27,18 +27,24 @@ export const ENTIDADES = [
   {
     nombre: 'configuracion',
     singleton: true,
-    columnas: ['nombre_empresa', 'razon_social', 'logo', 'rfc', 'registro_patronal', 'direccion', 'telefono', 'correo', 'dias_aguinaldo', 'prima_vacacional', 'periodo_nomina', 'tolerancia_retardo', 'uma_diaria', 'subsidio_mensual', 'subsidio_tope', 'zona_horaria', 'checkin_web', 'oficina_lat', 'oficina_lng', 'oficina_radio_m'],
+    columnas: ['nombre_empresa', 'razon_social', 'logo', 'rfc', 'registro_patronal', 'direccion', 'telefono', 'correo', 'dias_aguinaldo', 'prima_vacacional', 'periodo_nomina', 'tolerancia_retardo', 'uma_diaria', 'subsidio_mensual', 'subsidio_tope', 'zona_horaria', 'checkin_web', 'oficina_lat', 'oficina_lng', 'oficina_radio_m', 'notif_activo', 'notif_url', 'notif_cabecera', 'notif_token', 'notif_secreto', 'notif_intervalo_min'],
     referencias: {},
-    booleanas: ['checkin_web'],
-    sensibles: ['rfc', 'registro_patronal'],
+    booleanas: ['checkin_web', 'notif_activo'],
+    sensibles: ['rfc', 'registro_patronal', 'notif_url', 'notif_token', 'notif_secreto'],
     extras: [
       { columna: 'zona_horaria', definicion: "TEXT NOT NULL DEFAULT 'America/Mexico_City'" },
       { columna: 'checkin_web', definicion: "INTEGER NOT NULL DEFAULT 1" },
       { columna: 'oficina_lat', definicion: 'REAL' },
       { columna: 'oficina_lng', definicion: 'REAL' },
-      { columna: 'oficina_radio_m', definicion: 'INTEGER NOT NULL DEFAULT 100' }
+      { columna: 'oficina_radio_m', definicion: 'INTEGER NOT NULL DEFAULT 100' },
+      { columna: 'notif_activo', definicion: 'INTEGER NOT NULL DEFAULT 0' },
+      { columna: 'notif_url', definicion: 'TEXT' },
+      { columna: 'notif_cabecera', definicion: "TEXT NOT NULL DEFAULT 'Authorization'" },
+      { columna: 'notif_token', definicion: 'TEXT' },
+      { columna: 'notif_secreto', definicion: 'TEXT' },
+      { columna: 'notif_intervalo_min', definicion: 'INTEGER NOT NULL DEFAULT 15' }
     ],
-    siVacio: { zona_horaria: () => 'America/Mexico_City', checkin_web: () => 1, oficina_radio_m: () => 100 }
+    siVacio: { zona_horaria: () => 'America/Mexico_City', checkin_web: () => 1, oficina_radio_m: () => 100, notif_activo: () => 0, notif_cabecera: () => 'Authorization', notif_intervalo_min: () => 15 }
   },
   {
     nombre: 'usuarios',

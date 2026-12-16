@@ -135,6 +135,10 @@ contextBridge.exposeInMainWorld('bridge', {
     eliminar: invoke('permisos:eliminar'),
     enCurso: invoke('permisos:enCurso')
   },
+  notif: {
+    estado: invoke('notif:estado'),
+    probar: invoke('notif:probar')
+  },
   sync: {
     estado: invoke('sync:estado'),
     conectar: invoke('sync:conectar'),
