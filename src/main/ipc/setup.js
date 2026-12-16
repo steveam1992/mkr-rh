@@ -1,5 +1,6 @@
 import { hashPassword, requiereSetup } from '../db'
 import { limpiar, oNulo } from '../utils'
+import { iniciarSesion, validarPassword } from './seguridad'
 
 export function register(ipcMain, getDb, sync, vivo) {
   ipcMain.handle('setup:estado', () => {
@@ -54,7 +55,8 @@ export function register(ipcMain, getDb, sync, vivo) {
     if (!usuario) return { ok: false, mensaje: 'Escribe el nombre de usuario del administrador' }
     if (/\s/.test(usuario)) return { ok: false, mensaje: 'El nombre de usuario no puede llevar espacios' }
     if (!nombre) return { ok: false, mensaje: 'Escribe el nombre del administrador' }
-    if (password.length < 4) return { ok: false, mensaje: 'La contraseña debe tener al menos 4 caracteres' }
+    const errPw = validarPassword(password)
+    if (errPw) return { ok: false, mensaje: errPw }
 
     const { hash, salt } = hashPassword(password)
 
@@ -86,6 +88,7 @@ export function register(ipcMain, getDb, sync, vivo) {
       db.exec('COMMIT')
 
       const row = db.prepare('SELECT * FROM usuarios WHERE id = ?').get(info.lastInsertRowid)
+      iniciarSesion(row.id)
       return {
         ok: true,
         usuario: { id: row.id, usuario: row.usuario, nombre: row.nombre, rol: row.rol, activo: !!row.activo },

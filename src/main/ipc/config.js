@@ -42,12 +42,30 @@ export function register(ipcMain, getDb) {
       return { ok: false, mensaje: 'Coordenadas fuera de rango (latitud -90 a 90, longitud -180 a 180)' }
     }
 
+    // Notificaciones al API del cliente. Aqui solo se revisa la forma; el servidor exige https
+    // en produccion y rechaza direcciones de redes privadas.
+    const notifUrl = limpiar(data.notif_url)
+    const notifActivo = data.notif_activo ? 1 : 0
+    if (notifUrl && !/^https?:\/\/[^\s/]+/i.test(notifUrl)) {
+      return { ok: false, mensaje: 'La URL del API del cliente debe ser una dirección completa, por ejemplo https://api.micliente.com/asistencia' }
+    }
+    if (notifActivo && !notifUrl) {
+      return { ok: false, mensaje: 'Captura la URL del API del cliente para activar las notificaciones' }
+    }
+    const notifCabecera = limpiar(data.notif_cabecera) || 'Authorization'
+    if (!/^[A-Za-z0-9-]{1,60}$/.test(notifCabecera)) {
+      return { ok: false, mensaje: 'El nombre de la cabecera solo puede llevar letras, números y guiones' }
+    }
+    const notifIntervalo = Math.max(1, Math.min(1440, Math.round(num(data.notif_intervalo_min, 15))))
+
     db.prepare(
       `UPDATE configuracion
        SET nombre_empresa = ?, razon_social = ?, logo = ?, rfc = ?, registro_patronal = ?,
            direccion = ?, telefono = ?, correo = ?, dias_aguinaldo = ?, prima_vacacional = ?,
            periodo_nomina = ?, tolerancia_retardo = ?, uma_diaria = ?, subsidio_mensual = ?,
-           subsidio_tope = ?, oficina_lat = ?, oficina_lng = ?, oficina_radio_m = ?
+           subsidio_tope = ?, oficina_lat = ?, oficina_lng = ?, oficina_radio_m = ?,
+           notif_activo = ?, notif_url = ?, notif_cabecera = ?, notif_token = ?, notif_secreto = ?,
+           notif_intervalo_min = ?
        WHERE id = 1`
     ).run(
       limpiar(data.nombre_empresa) || 'Mi Empresa',
@@ -67,7 +85,13 @@ export function register(ipcMain, getDb) {
       num(data.subsidio_tope, 0),
       lat,
       lng,
-      Math.max(10, Math.round(num(data.oficina_radio_m, 100)))
+      Math.max(10, Math.round(num(data.oficina_radio_m, 100))),
+      notifActivo,
+      notifUrl || null,
+      notifCabecera,
+      oNulo(data.notif_token),
+      oNulo(data.notif_secreto),
+      notifIntervalo
     )
     return { ok: true, config: db.prepare('SELECT * FROM configuracion WHERE id = 1').get() }
   })

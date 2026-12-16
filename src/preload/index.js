@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('bridge', {
   },
   auth: {
     login: invoke('auth:login'),
+    logout: invoke('auth:logout'),
     listarUsuarios: invoke('auth:listarUsuarios'),
     crearUsuario: invoke('auth:crearUsuario'),
     actualizarUsuario: invoke('auth:actualizarUsuario'),
@@ -133,6 +134,10 @@ contextBridge.exposeInMainWorld('bridge', {
     resolver: invoke('permisos:resolver'),
     eliminar: invoke('permisos:eliminar'),
     enCurso: invoke('permisos:enCurso')
+  },
+  notif: {
+    estado: invoke('notif:estado'),
+    probar: invoke('notif:probar')
   },
   sync: {
     estado: invoke('sync:estado'),

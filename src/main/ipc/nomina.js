@@ -1,6 +1,6 @@
 import { BrowserWindow, dialog } from 'electron'
 import fs from 'fs'
-import { limpiar, oNulo, num, hoy, round2, sumarDias } from '../utils'
+import { limpiar, oNulo, num, hoy, round2, sumarDias, esFechaIso, enRango } from '../utils'
 import { calcularIsr, cuotaObreroImss, montoHorasExtra, aguinaldoProporcional } from '../lft'
 import { DESTINO, ETIQUETA_CONCEPTO, vigentesPara, importeDe } from './conceptos'
 
@@ -8,6 +8,30 @@ const TIPOS = { semanal: 7, catorcenal: 14, quincenal: 15, mensual: 30 }
 
 // Campos del recibo que pueden venir de los conceptos fijos del empleado.
 const CAMPOS_CONCEPTO = ['bonos', 'otras_percepciones', 'infonavit', 'fonacot', 'prestamos', 'otras_deducciones']
+
+// Campos del recibo que el usuario puede capturar a mano, con su tope razonable (minimo siempre 0).
+const MAX_MONTO = 10_000_000
+const EDITABLES_RECIBO = {
+  dias_trabajados: 366, dias_falta: 366, dias_incapacidad: 366, dias_vacaciones: 366, horas_extra: 1000,
+  monto_horas_extra: MAX_MONTO, prima_vacacional: MAX_MONTO, aguinaldo: MAX_MONTO, bonos: MAX_MONTO,
+  otras_percepciones: MAX_MONTO, infonavit: MAX_MONTO, fonacot: MAX_MONTO, prestamos: MAX_MONTO,
+  otras_deducciones: MAX_MONTO, percepciones_exentas: MAX_MONTO, salario_diario: MAX_MONTO
+}
+
+// Devuelve solo los campos editables ya validados, o { error }.
+function validarEdicionRecibo(data) {
+  if (!data || typeof data !== 'object') return { error: 'Datos del recibo no válidos' }
+  const limpio = {}
+  for (const [campo, tope] of Object.entries(EDITABLES_RECIBO)) {
+    if (data[campo] === undefined) continue
+    if (!enRango(data[campo], 0, tope) || (campo === 'salario_diario' && !(Number(data[campo]) > 0))) {
+      return { error: `El valor de "${campo}" no es válido (debe estar entre 0 y ${tope.toLocaleString('en-US')})` }
+    }
+    limpio[campo] = data[campo]
+  }
+  if (data.notas !== undefined) limpio.notas = oNulo(String(data.notas).slice(0, 500))
+  return { limpio }
+}
 
 // Reparte los conceptos vigentes del empleado en los renglones del recibo. Los creditos
 // (FONACOT, INFONAVIT, prestamos) se topan a lo que falta por pagar, de modo que el
@@ -254,7 +278,13 @@ export function register(ipcMain, getDb) {
   ipcMain.handle('nomina:crearPeriodo', (event, data) => {
     const db = getDb()
     if (!limpiar(data.nombre)) return { ok: false, mensaje: 'Escribe el nombre del periodo' }
-    if (!data.fecha_inicio || !data.fecha_fin) return { ok: false, mensaje: 'Captura las fechas del periodo' }
+    if (!esFechaIso(data.fecha_inicio) || !esFechaIso(data.fecha_fin)) {
+      return { ok: false, mensaje: 'Captura fechas válidas (AAAA-MM-DD) para el periodo' }
+    }
+    if (data.fecha_pago && !esFechaIso(data.fecha_pago)) return { ok: false, mensaje: 'La fecha de pago no es válida' }
+    if (data.dias !== undefined && data.dias !== null && data.dias !== '' && !enRango(data.dias, 1, 366)) {
+      return { ok: false, mensaje: 'Los días del periodo deben estar entre 1 y 366' }
+    }
     if (data.fecha_fin < data.fecha_inicio) return { ok: false, mensaje: 'La fecha de fin no puede ser anterior al inicio' }
 
     const traslape = db.prepare(
@@ -414,7 +444,9 @@ export function register(ipcMain, getDb) {
     const empleado = db.prepare('SELECT * FROM empleados WHERE id = ?').get(recibo.empleado_id)
     const ctx = contexto(db)
 
-    const actualizado = recalcular({ ...recibo, ...data, id }, empleado, ctx)
+    const { limpio, error } = validarEdicionRecibo(data)
+    if (error) return { ok: false, mensaje: error }
+    const actualizado = recalcular({ ...recibo, ...limpio, id }, empleado, ctx)
     guardarRecibo(db, actualizado)
     actualizarTotalesPeriodo(db, recibo.periodo_id)
     return { ok: true, recibo: db.prepare('SELECT * FROM nomina_recibos WHERE id = ?').get(id) }
@@ -456,6 +488,13 @@ export function register(ipcMain, getDb) {
     if (!periodo) return { ok: false, mensaje: 'Periodo no encontrado' }
     if (periodo.estatus === 'cerrado') return { ok: false, mensaje: 'El periodo está cerrado' }
 
+    for (const s of sugerencias || []) {
+      if (!Number.isInteger(s?.recibo_id) || !enRango(s.monto, 0, MAX_MONTO)) {
+        return { ok: false, mensaje: 'Las sugerencias de aguinaldo no son válidas (montos entre 0 y ' + MAX_MONTO.toLocaleString('en-US') + ')' }
+      }
+      const r = db.prepare('SELECT periodo_id FROM nomina_recibos WHERE id = ?').get(s.recibo_id)
+      if (!r || r.periodo_id !== periodo_id) return { ok: false, mensaje: 'Hay recibos que no pertenecen al periodo' }
+    }
     const ctx = contexto(db)
     db.exec('BEGIN')
     try {
@@ -486,7 +525,10 @@ export function register(ipcMain, getDb) {
   })
 
   ipcMain.handle('nomina:reabrirPeriodo', (event, periodo_id) => {
-    getDb().prepare("UPDATE nomina_periodos SET estatus = 'abierto' WHERE id = ?").run(periodo_id)
+    const db = getDb()
+    const periodo = db.prepare('SELECT * FROM nomina_periodos WHERE id = ?').get(periodo_id)
+    if (!periodo) return { ok: false, mensaje: 'Periodo no encontrado' }
+    db.prepare("UPDATE nomina_periodos SET estatus = 'abierto' WHERE id = ?").run(periodo_id)
     return { ok: true }
   })
 

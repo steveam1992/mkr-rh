@@ -315,6 +315,101 @@
         </section>
       </div>
 
+      <!-- Notificaciones al API del cliente -->
+      <div v-else-if="tab === 'notificaciones'" class="columna">
+        <section class="card">
+          <div class="card__titulo">Notificaciones externas</div>
+          <p class="muted">
+            El servidor avisa a tu API cuando un empleado marca entrada o salida, cuando RH captura
+            vacaciones, incapacidad o permiso, y cada cierto tiempo manda el estado del día de todos
+            (incluido quien aún no ha marcado). Se envía la CURP, la fecha, la hora y el tipo.
+            Esto lo hace el servidor, no esta computadora, y es independiente del marcaje.
+          </p>
+
+          <label class="muted" style="display: flex; gap: 8px; align-items: center; margin-bottom: 12px">
+            <input type="checkbox" v-model="form.notif_activo" :true-value="1" :false-value="0" />
+            <span><b>Enviar notificaciones</b></span>
+          </label>
+
+          <div class="campo">
+            <label>URL del API</label>
+            <input type="text" v-model="form.notif_url" placeholder="https://api.micliente.com/asistencia" autocomplete="off" />
+          </div>
+          <div class="campos">
+            <div class="campo">
+              <label>Cabecera de autenticación</label>
+              <input type="text" v-model="form.notif_cabecera" placeholder="Authorization" autocomplete="off" />
+            </div>
+            <div class="campo">
+              <label>Token</label>
+              <input type="password" v-model="form.notif_token" autocomplete="new-password" />
+            </div>
+            <div class="campo">
+              <label>Secreto de firma (opcional)</label>
+              <input type="password" v-model="form.notif_secreto" autocomplete="new-password" />
+            </div>
+            <div class="campo">
+              <label>Reporte del día cada (min)</label>
+              <input type="number" min="1" max="1440" step="1" v-model.number="form.notif_intervalo_min" />
+            </div>
+          </div>
+          <p class="muted">
+            Con <code>Authorization</code> el token se envía como <code>Bearer &lt;token&gt;</code>; con otra
+            cabecera (por ejemplo <code>X-Api-Key</code>) se envía tal cual. Si capturas un secreto, cada envío
+            lleva <code>X-MKR-Firma: sha256=…</code> (HMAC del cuerpo) para que tu API verifique que viene de
+            nosotros. Debe ser una dirección <b>https</b> pública.
+          </p>
+
+          <div class="acciones">
+            <button class="btn-primary btn-sm" @click="guardar">Guardar</button>
+            <button class="btn-secondary btn-sm" :disabled="notif.probando || !form.notif_url" @click="probarNotif">
+              {{ notif.probando ? 'Probando…' : 'Probar conexión' }}
+            </button>
+          </div>
+          <p v-if="notif.resultado" class="muted" :style="{ color: notif.resultado.ok ? 'var(--green, #16a34a)' : 'var(--red)' }">
+            {{ notif.resultado.ok ? `Tu API respondió ${notif.resultado.mensaje} en ${notif.resultado.ms} ms` : `No se pudo enviar: ${notif.resultado.mensaje}` }}
+          </p>
+          <p class="muted">
+            La prueba usa lo que ves en pantalla y manda un aviso vacío (<code>"origen": "prueba"</code>).
+            Necesita este equipo conectado al servidor (pestaña Sincronización). Los cambios guardados
+            llegan al servidor en la siguiente sincronización.
+          </p>
+        </section>
+
+        <section class="card">
+          <div class="card__titulo">Estado de los envíos</div>
+          <template v-if="notif.estado">
+            <ul class="lista-datos">
+              <li><span>Enviados</span><b>{{ notif.estado.enviados }}</b></li>
+              <li><span>Pendientes (reintentando)</span><b>{{ notif.estado.pendientes }}</b></li>
+              <li><span>Fallidos (se agotaron los intentos)</span><b>{{ notif.estado.fallidos }}</b></li>
+              <li><span>Último envío</span><b>{{ notif.estado.ultimo_envio ? new Date(notif.estado.ultimo_envio).toLocaleString() : 'Ninguno' }}</b></li>
+              <li><span>Último reporte del día</span><b>{{ notif.estado.ultimo_periodico ? new Date(notif.estado.ultimo_periodico).toLocaleString() : 'Ninguno' }}</b></li>
+            </ul>
+            <p v-if="notif.estado.ultimo_error" class="muted" style="color: var(--red)">
+              Último error: {{ notif.estado.ultimo_error }}
+            </p>
+          </template>
+          <p v-else class="muted">{{ notif.errorEstado || 'Sin datos todavía.' }}</p>
+          <div class="acciones">
+            <button class="btn-ghost btn-sm" @click="cargarNotif">Actualizar</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card__titulo">Qué recibirá tu API</div>
+          <p class="muted" style="margin-bottom: 8px">
+            Un <code>POST</code> con JSON. Responde cualquier <code>2xx</code> para confirmar; si no, se reintenta con
+            el mismo <code>evento_id</code> (úsalo para ignorar duplicados).
+          </p>
+          <pre class="ejemplo">{{ EJEMPLO_NOTIF }}</pre>
+          <p class="muted">
+            <code>tipo</code>: entrada, salida, sin_entrada o ausencia. <code>ausencia</code> (solo si el tipo es
+            ausencia): vacaciones, incapacidad, permiso, falta o descanso.
+          </p>
+        </section>
+      </div>
+
       <!-- Sincronización con la API (v2) -->
       <div v-else-if="tab === 'sync'" class="columna">
         <section class="card">
@@ -543,6 +638,7 @@ export default {
         { clave: 'festivos', label: 'Días festivos' },
         { clave: 'usuarios', label: 'Usuarios' },
         { clave: 'correo', label: 'Correo de recibos' },
+        { clave: 'notificaciones', label: 'Notificaciones externas' },
         { clave: 'sync', label: 'Sincronización' },
         { clave: 'datos', label: 'Respaldo' }
       ],
@@ -559,6 +655,18 @@ export default {
       ETIQUETA_VIVO: { conectado: 'Conectado', conectando: 'Conectando…', desconectado: 'Sin conexión en vivo', sondeo: 'Actualización cada 15 s' },
       correo: { host: '', puerto: 587, seguro: false, usuario: '', password: '', tiene_password: false, remitente_nombre: '', remitente_correo: '', asunto: '', mensaje: '', configurado: false },
       probandoCorreo: false,
+      EJEMPLO_NOTIF: JSON.stringify(
+        {
+          evento_id: '7f3c9a52-1b0e-4d6a-9c1f-3a2d5e8b4c10',
+          origen: 'evento',
+          empresa: 'empresa-pescadera',
+          enviado_en: '2026-12-15T08:03:12-06:00',
+          registros: [{ curp: 'PEMA900515HDFRRN08', fecha: '2026-12-15', hora: '08:03', tipo: 'entrada', ausencia: null }]
+        },
+        null,
+        2
+      ),
+      notif: { estado: null, errorEstado: '', probando: false, resultado: null },
       sync: {
         estado: null,
         form: { url: '', empresa: '', usuario: '', password: '', equipoPrincipal: false },
@@ -571,8 +679,20 @@ export default {
   computed: {
     ...mapGetters(['empresa', 'usuarioActual', 'esAdmin'])
   },
+  watch: {
+    tab(clave) {
+      if (clave === 'notificaciones') this.cargarNotif()
+    }
+  },
   async mounted() {
     this.form = { ...(this.empresa || {}) }
+    if (!this.esAdmin) {
+      // Sin rol admin solo se puede cambiar la propia contraseña; el main rechaza el resto.
+      this.tab = 'usuarios'
+      this.tabs = this.tabs.filter((t) => t.clave === 'usuarios')
+      this.usuarios = await window.api.auth.listarUsuarios()
+      return
+    }
     const [tabla, tarifa, festivos, usuarios] = await Promise.all([
       window.api.config.tablaVacaciones(),
       window.api.config.tarifaIsr(),
@@ -616,6 +736,26 @@ export default {
           : { mensaje: res.mensaje, tipo: 'error' })
       } finally {
         this.probandoCorreo = false
+      }
+    },
+    async cargarNotif() {
+      const res = await window.api.notif.estado()
+      this.notif.estado = res.ok ? res.estado : null
+      this.notif.errorEstado = res.ok ? '' : `No se pudo consultar al servidor: ${res.mensaje}`
+    },
+    async probarNotif() {
+      this.notif.probando = true
+      this.notif.resultado = null
+      try {
+        const res = await window.api.notif.probar({
+          url: this.form.notif_url,
+          cabecera: this.form.notif_cabecera,
+          token: this.form.notif_token,
+          secreto: this.form.notif_secreto
+        })
+        this.notif.resultado = res.ok ? res.resultado : { ok: false, mensaje: res.mensaje, ms: 0 }
+      } finally {
+        this.notif.probando = false
       }
     },
     async cargarSync() {
@@ -904,5 +1044,16 @@ export default {
 
 .lista-datos b {
   color: var(--text-1);
+}
+
+.ejemplo {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  margin-bottom: 8px;
 }
 </style>

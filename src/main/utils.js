@@ -128,3 +128,18 @@ export function minutosRetardo(horaEsperada, horaReal) {
   if ([he, me, hr, mr].some((v) => !Number.isFinite(v))) return 0
   return Math.max(0, hr * 60 + mr - (he * 60 + me))
 }
+
+// Fecha 'YYYY-MM-DD' real (rechaza 2026-02-31, "hola", 2026-3-9).
+export function esFechaIso(valor) {
+  if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false
+  const [y, m, d] = valor.split('-').map(Number)
+  const f = new Date(y, m - 1, d)
+  return f.getFullYear() === y && f.getMonth() === m - 1 && f.getDate() === d
+}
+
+// Numero finito dentro de [min, max]; undefined/null/'' se consideran "no capturado" (valido).
+export function enRango(valor, min, max) {
+  if (valor === undefined || valor === null || valor === '') return true
+  const n = Number(valor)
+  return Number.isFinite(n) && n >= min && n <= max
+}

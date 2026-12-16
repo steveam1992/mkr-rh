@@ -732,6 +732,8 @@ export function crearSync({ db, traer = globalThis.fetch, alAvanzar = null, alMa
     reenviarTodo,
     estado,
     avisos,
-    marcarAvisosVistos
+    marcarAvisosVistos,
+    // Llamada autenticada a cualquier ruta de la API (renueva el token si hace falta).
+    llamarApi: (ruta, opciones) => conSesion(ruta, opciones)
   }
 }

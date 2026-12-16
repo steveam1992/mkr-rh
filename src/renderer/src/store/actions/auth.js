@@ -8,6 +8,7 @@ export default {
     return res
   },
   logout({ commit }) {
+    window.api.auth.logout()
     commit('SET_USUARIO', null)
   }
 }

@@ -397,6 +397,14 @@ export function init() {
   ensureColumn('configuracion', 'oficina_lng', 'REAL')
   ensureColumn('configuracion', 'oficina_radio_m', 'INTEGER NOT NULL DEFAULT 100')
 
+  // Notificaciones al API del cliente (las envia el servidor; aqui solo se configuran).
+  ensureColumn('configuracion', 'notif_activo', 'INTEGER NOT NULL DEFAULT 0')
+  ensureColumn('configuracion', 'notif_url', 'TEXT')
+  ensureColumn('configuracion', 'notif_cabecera', "TEXT NOT NULL DEFAULT 'Authorization'")
+  ensureColumn('configuracion', 'notif_token', 'TEXT')
+  ensureColumn('configuracion', 'notif_secreto', 'TEXT')
+  ensureColumn('configuracion', 'notif_intervalo_min', 'INTEGER NOT NULL DEFAULT 15')
+
   const instalacionNueva = seedConfiguracion()
   seedTablaVacaciones()
   seedTarifaIsr()

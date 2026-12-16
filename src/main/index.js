@@ -16,9 +16,16 @@ function createWindow() {
     minHeight: 680,
     frame: false,
     icon: icono,
+    // Se muestra ya maximizada: sin `show: false` se vería un destello de la ventana chica.
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js')
     }
+  })
+
+  win.once('ready-to-show', () => {
+    win.maximize()
+    win.show()
   })
 
   ventana = win
